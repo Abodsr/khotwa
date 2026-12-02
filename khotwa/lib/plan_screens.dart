@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'ai_session_screen.dart';
+import 'core/khotwa_store.dart';
+import 'core/models/doctor.dart';
+import 'core/models/treatment_plan.dart';
 import 'mock_data.dart';
 import 'theme.dart';
 
@@ -12,6 +15,10 @@ class PlanTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final store = context.watch<KhotwaStore>();
+    final plan = store.currentPatientPlan;
+    final doctor = store.doctor;
+    final paused = plan?.status == PlanStatus.paused;
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(20), children: [
         Text(s.tr('My Treatment Plan', 'خطة علاجي'),
@@ -19,15 +26,77 @@ class PlanTab extends StatelessWidget {
                 fontSize: 26, fontWeight: FontWeight.w800, color: K.navy)),
         const SizedBox(height: 4),
         Text(
-            s.tr('Post-ACL Knee Rehabilitation • ${MockData.doctorName}',
-                'تأهيل الركبة بعد الرباط الصليبي • ${MockData.doctorNameAr}'),
+            s.tr(
+                '${plan?.titleEn ?? 'Post-ACL Knee Rehabilitation'} • ${doctor.fullNameEn}',
+                '${plan?.titleAr ?? 'تأهيل الركبة بعد الرباط الصليبي'} • ${doctor.fullNameAr}'),
             style: const TextStyle(color: K.muted)),
+        if (paused) ...[
+          const SizedBox(height: 16),
+          _pausedBanner(s, doctor),
+        ],
         const SizedBox(height: 20),
-        _level1(s),
-        _connector(K.green),
-        _level2(context, s),
-        _connector(K.muted),
-        _level3(context, s),
+        if (plan != null)
+          for (var i = 0; i < plan.levels.length; i++) ...[
+            if (i > 0)
+              _connector(
+                plan.status == PlanStatus.completed || i <= plan.activeLevelIndex
+                    ? K.green
+                    : K.muted,
+              ),
+            _buildLevel(context, s, plan, i),
+          ],
+      ]),
+    );
+  }
+
+  Widget _buildLevel(
+    BuildContext context,
+    AppState s,
+    TreatmentPlan plan,
+    int index,
+  ) {
+    final level = plan.levels[index];
+    final isCompleted =
+        plan.status == PlanStatus.completed || index < plan.activeLevelIndex;
+    if (isCompleted) {
+      return _completedLevel(context, s, level, index);
+    }
+    if (index == plan.activeLevelIndex) {
+      return _activeLevel(context, s, plan, level, index);
+    }
+    return _lockedLevel(context, s, plan, level, index);
+  }
+
+  /// Shown the moment the doctor pauses the plan from the patient profile.
+  Widget _pausedBanner(AppState s, Doctor doctor) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: K.amber.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: K.amber.withValues(alpha: 0.32)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.pause_circle_outline_rounded, color: K.amber),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              s.tr('Treatment plan paused by doctor',
+                  'خطة العلاج متوقفة مؤقتًا بواسطة الدكتور'),
+              style: const TextStyle(
+                  fontWeight: FontWeight.w800, color: K.navy, fontSize: 13),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              s.tr(
+                '${doctor.fullNameEn} paused this plan. It resumes after his review.',
+                '${doctor.fullNameAr} أوقف الخطة مؤقتًا. هترجع بعد مراجعته.',
+              ),
+              style: const TextStyle(fontSize: 11.5, color: K.muted, height: 1.4),
+            ),
+          ]),
+        ),
       ]),
     );
   }
@@ -40,7 +109,12 @@ class PlanTab extends StatelessWidget {
         ),
       );
 
-  Widget _level1(AppState s) {
+  Widget _completedLevel(
+    BuildContext context,
+    AppState s,
+    PlanLevel level,
+    int index,
+  ) {
     return kCard(
       padding: EdgeInsets.zero,
       child: Theme(
@@ -52,7 +126,9 @@ class PlanTab extends StatelessWidget {
           leading: const CircleAvatar(
               backgroundColor: K.green,
               child: Icon(Icons.check, color: Colors.white)),
-          title: Text(s.tr('Level 1 • Foundations', 'المستوى 1 • الأساسيات'),
+          title: Text(
+              s.tr('Level ${index + 1} • ${level.titleEn}',
+                  'المستوى ${index + 1} • ${level.titleAr}'),
               style: const TextStyle(fontWeight: FontWeight.w800, color: K.navy)),
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -61,20 +137,30 @@ class PlanTab extends StatelessWidget {
                 child: statusChip(s.tr('Completed', 'مكتمل'), K.green)),
           ),
           children: [
-            for (final e in MockData.level1)
-              ListTile(
-                leading: const Icon(Icons.check_circle, color: K.green),
-                title: Text(s.tr(e[0], e[1])),
-                trailing: Text(e[2], style: const TextStyle(color: K.muted)),
-              ),
+            for (final item in level.exercises)
+              if (s.exerciseForPlanItem(item) case final ex?)
+                ListTile(
+                  leading: const Icon(Icons.check_circle, color: K.green),
+                  title: Text(s.tr(ex.nameEn, ex.nameAr)),
+                  trailing: Text('${item.sets} x ${item.reps}',
+                      style: const TextStyle(color: K.muted)),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => ExerciseDetailScreen(exercise: ex))),
+                ),
           ],
         ),
       ),
     );
   }
 
-  Widget _level2(BuildContext context, AppState s) {
-    final submitted = s.levelSubmitted;
+  Widget _activeLevel(
+    BuildContext context,
+    AppState s,
+    TreatmentPlan plan,
+    PlanLevel level,
+    int index,
+  ) {
+    final submitted = plan.awaitingLevelApproval;
     return kCard(
       borderColor: K.blue,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -86,13 +172,16 @@ class PlanTab extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(s.tr('Level 2 • Stability', 'المستوى 2 • الثبات'),
+              Text(
+                  s.tr('Level ${index + 1} • ${level.titleEn}',
+                      'المستوى ${index + 1} • ${level.titleAr}'),
                   style: const TextStyle(
                       fontWeight: FontWeight.w800, color: K.navy, fontSize: 16)),
               const SizedBox(height: 4),
               submitted
                   ? statusChip(
-                      s.tr('Submitted for Doctor Approval', 'تم الإرسال لموافقة الدكتور'),
+                      s.tr('Submitted for Doctor Approval',
+                          'تم الإرسال لموافقة الدكتور'),
                       K.amber,
                       icon: Icons.schedule)
                   : statusChip(s.tr('Active', 'نشط'), K.blue),
@@ -100,13 +189,24 @@ class PlanTab extends StatelessWidget {
           ),
         ]),
         const SizedBox(height: 12),
-        for (final e in MockData.exercises) _exerciseRow(context, s, e),
+        for (final item in level.exercises)
+          if (s.exerciseForPlanItem(item) case final ex?)
+            _exerciseRow(
+              context,
+              s,
+              ex,
+              done: plan.completedExerciseIds.contains(item.id),
+            ),
       ]),
     );
   }
 
-  Widget _exerciseRow(BuildContext context, AppState s, Exercise e) {
-    final done = s.done.contains(e.id);
+  Widget _exerciseRow(
+    BuildContext context,
+    AppState s,
+    Exercise e, {
+    required bool done,
+  }) {
     final color = done ? K.green : K.amber;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -136,13 +236,26 @@ class PlanTab extends StatelessWidget {
     );
   }
 
-  Widget _level3(BuildContext context, AppState s) {
+  Widget _lockedLevel(
+    BuildContext context,
+    AppState s,
+    TreatmentPlan plan,
+    PlanLevel level,
+    int index,
+  ) {
+    final requiresApproval =
+        plan.progressionRule == ProgressionRule.doctorApproval;
     return Opacity(
       opacity: 0.85,
       child: kCard(
         onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(s.tr('Level 3 unlocks after your doctor approves Level 2.',
-              'المستوى 3 بيتفتح بعد ما دكتورك يوافق على المستوى 2.')),
+          content: Text(requiresApproval
+              ? s.tr(
+                  'Level ${index + 1} unlocks after your doctor approves Level $index.',
+                  'المستوى ${index + 1} بيتفتح بعد ما دكتورك يوافق على المستوى $index.')
+              : s.tr(
+                  'Level ${index + 1} unlocks automatically after Level $index.',
+                  'المستوى ${index + 1} بيتفتح تلقائيًا بعد إتمام المستوى $index.')),
         )),
         child: Row(children: [
           CircleAvatar(
@@ -151,13 +264,20 @@ class PlanTab extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(s.tr('Level 3 • Return to Sport', 'المستوى 3 • العودة للرياضة'),
+              Text(
+                  s.tr('Level ${index + 1} • ${level.titleEn}',
+                      'المستوى ${index + 1} • ${level.titleAr}'),
                   style: const TextStyle(
                       fontWeight: FontWeight.w800, color: K.muted)),
               const SizedBox(height: 4),
               Text(
-                  s.tr('Requires Doctor Approval after Level 2 completion',
-                      'يحتاج موافقة الدكتور بعد إتمام المستوى 2'),
+                  requiresApproval
+                      ? s.tr(
+                          'Requires Doctor Approval after Level $index completion',
+                          'يحتاج موافقة الدكتور بعد إتمام المستوى $index')
+                      : s.tr(
+                          'Unlocks automatically after Level $index completion',
+                          'يتفتح تلقائيًا بعد إتمام المستوى $index'),
                   style: const TextStyle(color: K.muted, fontSize: 12)),
             ]),
           ),

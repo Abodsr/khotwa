@@ -1,5 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'core/khotwa_store.dart';
+import 'core/models/app_notification.dart';
+import 'core/models/connection_request.dart';
+import 'core/models/patient.dart';
+import 'core/models/treatment_plan.dart';
+
+export 'core/models/app_notification.dart';
+
 enum AppStage { splash, onboarding, auth, doctor, pending, home }
 
 class Exercise {
@@ -20,21 +28,6 @@ class Exercise {
   });
 }
 
-class AppNotification {
-  final String titleEn, titleAr, bodyEn, bodyAr, time;
-  bool read;
-  final int targetTab; // tab to open when tapped
-  AppNotification({
-    required this.titleEn,
-    required this.titleAr,
-    required this.bodyEn,
-    required this.bodyAr,
-    required this.time,
-    this.read = false,
-    this.targetTab = 1,
-  });
-}
-
 class MockData {
   static const patientName = 'Ahmed Hassan';
   static const patientNameAr = 'أحمد حسن';
@@ -52,6 +45,8 @@ class MockData {
     ['Ankle Pumps', 'تحريك الكاحل', '3 x 15'],
   ];
 
+  /// The three exercises of the patient's active level. Ids match the exercise
+  /// library so the shared store can tick the same exercise off for the doctor.
   static const exercises = <Exercise>[
     Exercise(
       id: 'ske',
@@ -127,55 +122,118 @@ class MockData {
   static const daysAr = ['إثن', 'ثلا', 'أربع', 'خمي', 'جمع', 'سبت', 'أحد'];
 }
 
+/// UI state for the patient experience, plus a thin façade over the shared
+/// [KhotwaStore].
+///
+/// The patient prototype screens were written against this class, so it keeps
+/// their names (`points`, `done`, `progress`, `notifications`, …) while the
+/// real data now lives in the one store the doctor side also reads. Every store
+/// change is forwarded, so a doctor action rebuilds the patient widgets.
 class AppState extends ChangeNotifier {
+  AppState({required this.store}) {
+    store.addListener(_syncFromStore);
+  }
+
+  final KhotwaStore store;
+
   bool isAr = false;
   AppStage stage = AppStage.splash;
   int tab = 0;
-  bool connectionRequested = false;
   bool reminderOn = true;
   TimeOfDay reminderTime = const TimeOfDay(hour: 18, minute: 0);
-  int points = 450;
-  bool levelSubmitted = false;
-  bool painReported = false;
-  Set<String> done = {'ske', 'slr'};
-  late List<AppNotification> notifications = _initialNotifications();
+
+  void _syncFromStore() => notifyListeners();
+
+  @override
+  void dispose() {
+    store.removeListener(_syncFromStore);
+    super.dispose();
+  }
 
   String tr(String en, String ar) => isAr ? ar : en;
 
-  List<AppNotification> _initialNotifications() => [
-        AppNotification(
-          titleEn: 'New Treatment Plan Published',
-          titleAr: 'تم نشر خطة علاج جديدة',
-          bodyEn: 'Dr. Tarek published Week 3 - Lower Limb Stability.',
-          bodyAr: 'د. طارق نشر خطة الأسبوع 3 - ثبات الطرف السفلي.',
-          time: '2m',
-          targetTab: 1,
-        ),
-        AppNotification(
-          titleEn: 'Session reminder',
-          titleAr: 'تذكير بالجلسة',
-          bodyEn: 'Your session is ready. 1 exercise left today.',
-          bodyAr: 'جلستك جاهزة. باقي تمرين واحد النهاردة.',
-          time: '1h',
-          targetTab: 0,
-        ),
-        AppNotification(
-          titleEn: 'Great progress!',
-          titleAr: 'تقدم رائع!',
-          bodyEn: 'Your accuracy improved to 92% this week.',
-          bodyAr: 'دقتك زادت لـ 92% الأسبوع ده.',
-          time: 'Yesterday',
-          read: true,
-          targetTab: 2,
-        ),
-      ];
+  // ------------------------------------------------- patient data (shared)
 
-  int get unread => notifications.where((n) => !n.read).length;
+  Patient get patient => store.currentPatient;
+
+  int get points => store.patientPoints;
+
+  Set<String> get done => store.completedLibraryIds;
+
   int get doneCount => done.length;
-  double get progress => levelSubmitted ? 0.72 : (done.length >= 3 ? 0.70 : 0.65);
-  int get adherence => 88;
+
+  bool get levelSubmitted => store.levelAwaitingApproval;
+
+  bool get painReported => store.painReported;
+
+  int get adherence => (store.currentPatientAdherence * 100).round();
+
+  double get progress => store.currentPlanCompletion;
+
+  bool get connectionRequested =>
+      store.currentConnectionStatus != null &&
+      store.currentConnectionStatus != ConnectionStatus.rejected;
+
+  List<AppNotification> get notifications => store.patientNotifications;
+
+  int get unread => store.unreadPatientNotifications;
+
+  Exercise? exerciseForPlanItem(PlanExercise item) {
+    for (final e in MockData.exercises) {
+      if (e.id == item.libraryId) return e;
+    }
+    final lib = store.libraryExercise(item.libraryId);
+    if (lib == null) return null;
+    return Exercise(
+      id: lib.id,
+      nameEn: lib.nameEn,
+      nameAr: lib.nameAr,
+      focusEn: lib.focusEn,
+      focusAr: lib.focusAr,
+      sets: item.sets,
+      reps: item.reps,
+      points: item.points,
+      stepsEn: lib.stepsEn,
+      stepsAr: lib.stepsAr,
+    );
+  }
+
+  List<Exercise> get activeExercises {
+    final plan = store.currentPatientPlan;
+    if (plan == null) return MockData.exercises;
+    final list = <Exercise>[];
+    for (final item in plan.activeLevel.exercises) {
+      final ex = exerciseForPlanItem(item);
+      if (ex != null) list.add(ex);
+    }
+    return list.isEmpty ? MockData.exercises : list;
+  }
+
+  int get activeDoneCount {
+    final plan = store.currentPatientPlan;
+    if (plan == null) return doneCount;
+    return plan.activeLevel.exercises
+        .where((e) => plan.completedExerciseIds.contains(e.id))
+        .length;
+  }
+
+  int get activeTotalCount {
+    final plan = store.currentPatientPlan;
+    if (plan == null) return MockData.exercises.length;
+    return plan.activeLevel.exercises.length;
+  }
 
   Exercise? get nextExercise {
+    final plan = store.currentPatientPlan;
+    if (plan != null) {
+      for (final item in plan.activeLevel.exercises) {
+        if (!plan.completedExerciseIds.contains(item.id)) {
+          final ex = exerciseForPlanItem(item);
+          if (ex != null) return ex;
+        }
+      }
+      return null;
+    }
     for (final e in MockData.exercises) {
       if (!done.contains(e.id)) return e;
     }
@@ -202,23 +260,26 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void requestConnection() {
-    connectionRequested = true;
-    stage = AppStage.pending;
-    notifyListeners();
-  }
-
-  void markRead(AppNotification n) {
-    n.read = true;
-    notifyListeners();
-  }
-
-  void markAllRead() {
-    for (final n in notifications) {
-      n.read = true;
+  /// Sends the connection request to the doctor whose code the patient typed.
+  Future<ConnectionRequestResult> requestConnection({
+    String? code,
+    String? note,
+  }) async {
+    final result = store.sendConnectionRequest(
+      code: code ?? store.doctor.code,
+      note: note,
+    );
+    if (result == ConnectionRequestResult.sent ||
+        result == ConnectionRequestResult.alreadyPending) {
+      stage = AppStage.pending;
     }
     notifyListeners();
+    return result;
   }
+
+  void markRead(AppNotification n) => store.markPatientNotificationRead(n.id);
+
+  void markAllRead() => store.markAllPatientNotificationsRead();
 
   void setReminder(bool v) {
     reminderOn = v;
@@ -231,40 +292,29 @@ class AppState extends ChangeNotifier {
   }
 
   /// Returns true when this exercise was newly completed (points awarded).
-  bool completeExercise(Exercise e) {
-    final isNew = done.add(e.id);
-    if (isNew) points += e.points;
-    if (done.length >= MockData.exercises.length) levelSubmitted = true;
-    notifyListeners();
-    return isNew;
+  bool completeExercise(
+    Exercise e, {
+    int? correctReps,
+    int? incorrectReps,
+  }) {
+    final wasDone = store.isExerciseDone(e.id);
+    store.completeExercise(
+      libraryId: e.id,
+      points: e.points,
+      correctReps: correctReps,
+      incorrectReps: incorrectReps,
+    );
+    return !wasDone;
   }
 
-  void reportPain() {
-    painReported = true;
-    notifications.insert(
-      0,
-      AppNotification(
-        titleEn: 'Pain reported',
-        titleAr: 'تم تسجيل ألم',
-        bodyEn: 'Dr. Tarek has been notified about your discomfort.',
-        bodyAr: 'تم إبلاغ د. طارق بإحساسك بالألم.',
-        time: 'Now',
-        targetTab: 0,
-      ),
-    );
-    notifyListeners();
-  }
+  void reportPain({int? correctReps, int? incorrectReps}) => store.reportPain(
+        correctReps: correctReps,
+        incorrectReps: incorrectReps,
+      );
 
   void resetDemo() {
-    points = 450;
-    levelSubmitted = false;
-    painReported = false;
-    done = {'ske', 'slr'};
-    reminderOn = true;
-    reminderTime = const TimeOfDay(hour: 18, minute: 0);
+    store.resetDemo();
     tab = 0;
-    connectionRequested = false;
-    notifications = _initialNotifications();
     stage = AppStage.onboarding;
     notifyListeners();
   }

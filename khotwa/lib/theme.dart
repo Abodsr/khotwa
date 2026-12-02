@@ -107,22 +107,34 @@ Widget kCard({
 }
 
 Widget statusChip(String label, Color color, {IconData? icon}) {
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: [
-      if (icon != null) ...[
-        Icon(icon, size: 14, color: color),
-        const SizedBox(width: 4),
-      ],
-      Text(label,
-          style: TextStyle(
-              color: color, fontWeight: FontWeight.w700, fontSize: 12)),
-    ]),
-  );
+  // A chip sits in Wraps and in Rows that can be tight on a phone or in
+  // Arabic, so its label shrinks with an ellipsis instead of overflowing the
+  // row. When the chip is inside a horizontally unbounded row it keeps its
+  // natural width.
+  return LayoutBuilder(builder: (context, constraints) {
+    final bounded = constraints.maxWidth.isFinite;
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+          color: color, fontWeight: FontWeight.w700, fontSize: 12),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) ...[
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 4),
+        ],
+        if (bounded) Flexible(child: text) else text,
+      ]),
+    );
+  });
 }
 
 class KhotwaLogo extends StatelessWidget {

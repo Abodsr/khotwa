@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/khotwa_store.dart';
+import 'core/models/connection_request.dart';
+import 'core/models/role.dart';
 import 'main.dart';
 import 'mock_data.dart';
 import 'theme.dart';
@@ -319,7 +322,14 @@ class _AuthScreenState extends State<AuthScreen> {
               icon: const Icon(Icons.bolt),
               label: Text(s.tr('One-tap demo entry', 'دخول تجريبي بضغطة')),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: () => context.read<KhotwaStore>().setRole(Role.doctor),
+              icon: const Icon(Icons.medical_services_outlined, size: 18),
+              label: Text(s.tr('Open doctor console (demo)',
+                  'افتح شاشة الدكتور (تجريبي)')),
+            ),
+            const SizedBox(height: 4),
             Center(
               child: TextButton(
                 onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
@@ -346,12 +356,15 @@ class DoctorCodeScreen extends StatefulWidget {
 
 class _DoctorCodeScreenState extends State<DoctorCodeScreen> {
   final _code = TextEditingController();
+  final _note = TextEditingController();
   bool _checking = false;
+  bool _sending = false;
   bool? _valid; // null = nothing checked yet
 
   @override
   void dispose() {
     _code.dispose();
+    _note.dispose();
     super.dispose();
   }
 
@@ -361,17 +374,46 @@ class _DoctorCodeScreenState extends State<DoctorCodeScreen> {
       _checking = true;
       _valid = null;
     });
-    await Future.delayed(const Duration(milliseconds: 700));
+    await Future.delayed(const Duration(milliseconds: 450));
     if (!mounted) return;
+    final doctor = context.read<KhotwaStore>().doctor;
     setState(() {
       _checking = false;
-      _valid = _code.text.trim().toUpperCase() == MockData.doctorCode;
+      _valid = doctor.acceptsCode(_code.text);
     });
+  }
+
+  Future<void> _send() async {
+    FocusScope.of(context).unfocus();
+    setState(() => _sending = true);
+    final state = context.read<AppState>();
+    final result = await state.requestConnection(
+      code: _code.text,
+      note: _note.text,
+    );
+    if (!mounted) return;
+    setState(() => _sending = false);
+    switch (result) {
+      case ConnectionRequestResult.sent:
+      case ConnectionRequestResult.alreadyPending:
+        // requestConnection moved the stage to pending; the doctor now sees it.
+        break;
+      case ConnectionRequestResult.alreadyConnected:
+        state.setStage(AppStage.home);
+        break;
+      case ConnectionRequestResult.invalidCode:
+        setState(() => _valid = false);
+        break;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final store = context.watch<KhotwaStore>();
+    final doctor = store.doctor;
+    final status = store.currentConnectionStatus;
+
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -395,49 +437,54 @@ class _DoctorCodeScreenState extends State<DoctorCodeScreen> {
                     'اكتب الكود اللي أعطاه لك دكتورك.'),
                 style: const TextStyle(color: K.muted)),
             const SizedBox(height: 24),
-            TextField(
-              controller: _code,
-              textCapitalization: TextCapitalization.characters,
-              onChanged: (_) => setState(() => _valid = null),
-              onSubmitted: (_) => _verify(),
-              decoration: InputDecoration(
-                labelText: s.tr('Doctor code', 'كود الدكتور'),
-                hintText: 'KH-0000',
-                prefixIcon: const Icon(Icons.vpn_key_outlined),
+            if (status == ConnectionStatus.accepted) ...[
+              _connectedCard(s),
+            ] else ...[
+              TextField(
+                controller: _code,
+                textCapitalization: TextCapitalization.characters,
+                onChanged: (_) => setState(() => _valid = null),
+                onSubmitted: (_) => _verify(),
+                decoration: InputDecoration(
+                  labelText: s.tr('Doctor code', 'كود الدكتور'),
+                  hintText: 'KH-0000',
+                  prefixIcon: const Icon(Icons.vpn_key_outlined),
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: ActionChip(
-                avatar: const Icon(Icons.auto_fix_high, size: 16),
-                label: Text(s.tr('Use demo code KH-4092', 'استخدم الكود التجريبي KH-4092')),
-                onPressed: () => setState(() {
-                  _code.text = MockData.doctorCode;
-                  _valid = null;
-                }),
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ActionChip(
+                  avatar: const Icon(Icons.auto_fix_high, size: 16),
+                  label: Text(s.tr('Use demo code ${doctor.code}',
+                      'استخدم الكود التجريبي ${doctor.code}')),
+                  onPressed: () => setState(() {
+                    _code.text = doctor.code;
+                    _valid = null;
+                  }),
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: _checking ? null : _verify,
-              child: _checking
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2.5, color: Colors.white))
-                  : Text(s.tr('Verify Code', 'تحقق من الكود')),
-            ),
-            const SizedBox(height: 20),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 300),
-              child: _valid == null
-                  ? const SizedBox.shrink()
-                  : _valid!
-                      ? _validCard(s)
-                      : _invalidCard(s),
-            ),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: _checking ? null : _verify,
+                child: _checking
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2.5, color: Colors.white))
+                    : Text(s.tr('Verify Code', 'تحقق من الكود')),
+              ),
+              const SizedBox(height: 20),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                child: _valid == null
+                    ? const SizedBox.shrink()
+                    : _valid!
+                        ? _validCard(s)
+                        : _invalidCard(s),
+              ),
+            ],
           ]),
         ),
       ),
@@ -445,6 +492,7 @@ class _DoctorCodeScreenState extends State<DoctorCodeScreen> {
   }
 
   Widget _validCard(AppState s) {
+    final doctor = context.watch<KhotwaStore>().doctor;
     return kCard(
       borderColor: K.green.withValues(alpha: 0.4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -460,16 +508,54 @@ class _DoctorCodeScreenState extends State<DoctorCodeScreen> {
                   icon: Icons.verified),
               const SizedBox(height: 6),
               Text(
-                  '${s.tr(MockData.doctorName, MockData.doctorNameAr)} – ${s.tr(MockData.doctorSpecEn, MockData.doctorSpecAr)}',
+                  '${s.tr(doctor.fullNameEn, doctor.fullNameAr)} – ${s.tr(doctor.specialtyEn, doctor.specialtyAr)}',
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, color: K.navy, height: 1.35)),
             ]),
           ),
         ]),
         const SizedBox(height: 16),
+        TextField(
+          controller: _note,
+          maxLines: 3,
+          minLines: 1,
+          decoration: InputDecoration(
+            labelText: s.tr('Note for your doctor (optional)', 'ملاحظة لدكتورك (اختياري)'),
+            hintText: s.tr('e.g. ACL surgery 6 weeks ago', 'مثلاً عملية الرباط من 6 أسابيع'),
+            prefixIcon: const Icon(Icons.edit_note_outlined),
+          ),
+        ),
+        const SizedBox(height: 14),
         FilledButton(
-          onPressed: s.requestConnection,
-          child: Text(s.tr('Send Connection Request', 'إرسال طلب الاتصال')),
+          onPressed: _sending ? null : _send,
+          child: _sending
+              ? const SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2.5, color: Colors.white))
+              : Text(s.tr('Send Connection Request', 'إرسال طلب الاتصال')),
+        ),
+      ]),
+    );
+  }
+
+  Widget _connectedCard(AppState s) {
+    final doctor = context.watch<KhotwaStore>().doctor;
+    return kCard(
+      borderColor: K.green.withValues(alpha: 0.4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        statusChip(s.tr('Connected', 'متصل'), K.green, icon: Icons.link),
+        const SizedBox(height: 10),
+        Text(
+          s.tr('You are already connected to ${doctor.fullNameEn}.',
+              'أنت متصل بالفعل بـ ${doctor.fullNameAr}.'),
+          style: const TextStyle(fontWeight: FontWeight.w700, color: K.navy),
+        ),
+        const SizedBox(height: 14),
+        FilledButton(
+          onPressed: () => s.setStage(AppStage.home),
+          child: Text(s.tr('Go to my plan', 'روح لخطتي')),
         ),
       ]),
     );
@@ -516,14 +602,22 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen>
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final store = context.watch<KhotwaStore>();
+    final doctor = store.doctor;
+    final request = store.requestFor(store.currentPatientId);
+    final rejected = request?.status == ConnectionStatus.rejected;
+
+    if (rejected) return _rejectedView(s, store, request!);
+
     return Scaffold(
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(children: [
-            const Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: LangToggle()),
+            const Row(children: [
+              Spacer(),
+              LangToggle(),
+            ]),
             const Spacer(),
             AnimatedBuilder(
               animation: _p,
@@ -542,33 +636,106 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen>
                 icon: Icons.schedule),
             const SizedBox(height: 14),
             Text(
-              s.tr('Waiting for Dr. Tarek\'s Approval',
-                  'في انتظار موافقة د. طارق'),
+              s.tr('Waiting for ${doctor.fullNameEn}\'s approval',
+                  'في انتظار موافقة ${doctor.fullNameAr}'),
               textAlign: TextAlign.center,
               style: const TextStyle(
-                  fontSize: 26, fontWeight: FontWeight.w800, color: K.navy),
+                  fontSize: 24, fontWeight: FontWeight.w800, color: K.navy),
             ),
             const SizedBox(height: 10),
             Text(
-              s.tr('Your request was sent to ${MockData.doctorCode}. You will be notified as soon as it is approved.',
-                  'تم إرسال طلبك إلى ${MockData.doctorCode}. هيوصلك إشعار أول ما تتم الموافقة.'),
+              s.tr(
+                  'Your request is in his Connection Requests list, under code ${doctor.code}. This screen unlocks the moment he accepts.',
+                  'طلبك في قائمة طلبات الاتصال عنده، تحت كود ${doctor.code}. الشاشة دي بتتفتح أول ما يقبل.'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: K.muted, height: 1.5),
+            ),
+            const SizedBox(height: 20),
+            kCard(
+              color: K.tint,
+              child: Row(children: [
+                const Icon(Icons.swap_horiz_rounded, color: K.blue),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    s.tr(
+                        'Demo tip: switch to the doctor console and accept the request to watch this unlock live.',
+                        'للتجربة: حوّل للدكتور واقبل الطلب عشان تشوف الشاشة دي تتفتح فورًا.'),
+                    style: const TextStyle(fontSize: 12.5, color: K.navy, height: 1.45),
+                  ),
+                ),
+              ]),
+            ),
+            const Spacer(),
+            FilledButton.icon(
+              onPressed: () => store.setRole(Role.doctor),
+              icon: const Icon(Icons.medical_services_outlined),
+              label: Text(s.tr('Switch to Doctor View', 'حوّل لشاشة الدكتور')),
+            ),
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: () {
+                store.cancelConnectionRequest();
+                s.setStage(AppStage.doctor);
+              },
+              child: Text(s.tr('Cancel request and use another code',
+                  'إلغاء الطلب واستخدام كود آخر')),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _rejectedView(AppState s, KhotwaStore store, ConnectionRequest request) {
+    final reason = request.rejectionReason;
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(children: [
+            const Row(children: [
+              Spacer(),
+              LangToggle(),
+            ]),
+            const Spacer(),
+            Container(
+              width: 132,
+              height: 132,
+              decoration: BoxDecoration(
+                  color: K.red.withValues(alpha: 0.08), shape: BoxShape.circle),
+              child: const Icon(Icons.person_off_rounded,
+                  size: 60, color: K.red),
+            ),
+            const SizedBox(height: 24),
+            statusChip(s.tr('Declined', 'مرفوض'), K.red, icon: Icons.close),
+            const SizedBox(height: 14),
+            Text(
+              s.tr('Your request was declined',
+                  'طلبك اترفض'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 24, fontWeight: FontWeight.w800, color: K.navy),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              reason == null || reason.isEmpty
+                  ? s.tr(
+                      '${store.doctor.fullNameEn} could not take your case right now.',
+                      '${store.doctor.fullNameAr} مش قادر يستقبل حالتك حاليًا.')
+                  : s.tr('Reason: $reason', 'السبب: $reason'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: K.muted, height: 1.5),
             ),
             const Spacer(),
-            FilledButton.icon(
-              onPressed: () {
-                s.setTab(0);
-                s.setStage(AppStage.home);
-              },
-              icon: const Icon(Icons.verified_user),
-              label: Text(s.tr('Simulate Doctor Approval (Demo Action)',
-                  'محاكاة موافقة الدكتور (إجراء تجريبي)')),
+            FilledButton(
+              onPressed: () => s.setStage(AppStage.doctor),
+              child: Text(s.tr('Try another code', 'جرّب كود تاني')),
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: () => s.setStage(AppStage.doctor),
-              child: Text(s.tr('Use a different code', 'استخدم كود آخر')),
+              onPressed: () => store.setRole(Role.doctor),
+              child: Text(s.tr('Switch to Doctor View', 'حوّل لشاشة الدكتور')),
             ),
           ]),
         ),

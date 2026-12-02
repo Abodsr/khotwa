@@ -1,30 +1,51 @@
-import 'package:camera/camera.dart'; 
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'auth_screens.dart';
+import 'core/khotwa_store.dart';
+import 'core/models/connection_request.dart';
+import 'core/models/role.dart';
+import 'doctor/doctor_shell.dart';
 import 'home_screen.dart';
 import 'mock_data.dart';
 import 'theme.dart';
 
-// <-- 2. ضيف المتغير العام ده عشان نستخدمه في شاشة التمرين
+/// Cameras found on the device, shared with the AI exercise screen.
 List<CameraDescription> cameras = [];
 
-// <-- 3. خلي main ترجع Future<void> وتكون async
+/// Optional web deep link so a demo can open straight into the doctor console:
+/// `?role=doctor` or `?role=doctor&tab=1` (1 = connection requests).
+final String? _initialRole = Uri.base.queryParameters['role'];
+final int _initialDoctorTab =
+    int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
-  // جلب الكاميرات المتاحة في الجهاز بأمان
-  try {
-    cameras = await availableCameras();
-  } catch (e) {
-    debugPrint('Error fetching cameras: $e');
+
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS)) {
+    try {
+      cameras = await availableCameras();
+    } catch (e) {
+      debugPrint('Error fetching cameras: $e');
+    }
   }
 
+  // One store for both roles. The doctor console and the patient app read and
+  // write the same instance, which is what makes the two sides sync live.
+  final store = KhotwaStore.demo();
+  if (_initialRole == 'doctor') store.setRole(Role.doctor);
+
   runApp(
-    ChangeNotifierProvider(
-      create: (_) => AppState(),
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<KhotwaStore>.value(value: store),
+        ChangeNotifierProvider<AppState>(create: (_) => AppState(store: store)),
+      ],
       child: const KhotwaApp(),
     ),
   );
@@ -52,38 +73,51 @@ class KhotwaApp extends StatelessWidget {
   }
 }
 
-/// Switches between the onboarding stages and the main app shell.
+/// Switches between the doctor console and the patient onboarding stages.
+///
+/// The patient's unlocked state is derived, not stored: a pending stage with an
+/// accepted request renders the home dashboard, so the doctor accepting a
+/// request moves the patient app forward on the same frame.
 class RootRouter extends StatelessWidget {
   const RootRouter({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final stage = context.select<AppState, AppStage>((s) => s.stage);
-    Widget page;
-    switch (stage) {
-      case AppStage.splash:
-        page = const SplashScreen();
-        break;
-      case AppStage.onboarding:
-        page = const OnboardingScreen();
-        break;
-      case AppStage.auth:
-        page = const AuthScreen();
-        break;
-      case AppStage.doctor:
-        page = const DoctorCodeScreen();
-        break;
-      case AppStage.pending:
-        page = const PendingApprovalScreen();
-        break;
-      case AppStage.home:
-        page = const MainShell();
-        break;
+    final role = context.select<KhotwaStore, Role>((s) => s.role);
+
+    if (role == Role.doctor) {
+      return AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        switchInCurve: Curves.easeOut,
+        child: DoctorShell(
+          key: const ValueKey('doctor-shell'),
+          initialIndex: _initialDoctorTab,
+        ),
+      );
     }
+
+    final stage = context.select<AppState, AppStage>((s) => s.stage);
+    final connection = context
+        .select<KhotwaStore, ConnectionStatus?>((s) => s.currentConnectionStatus);
+
+    var effective = stage;
+    if (stage == AppStage.pending && connection == ConnectionStatus.accepted) {
+      effective = AppStage.home;
+    }
+
+    final Widget page = switch (effective) {
+      AppStage.splash => const SplashScreen(),
+      AppStage.onboarding => const OnboardingScreen(),
+      AppStage.auth => const AuthScreen(),
+      AppStage.doctor => const DoctorCodeScreen(),
+      AppStage.pending => const PendingApprovalScreen(),
+      AppStage.home => const MainShell(),
+    };
+
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 450),
       switchInCurve: Curves.easeOut,
-      child: KeyedSubtree(key: ValueKey(stage), child: page),
+      child: KeyedSubtree(key: ValueKey(effective), child: page),
     );
   }
 }

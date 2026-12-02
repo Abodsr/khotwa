@@ -1,7 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/khotwa_store.dart';
+import 'core/models/patient.dart';
+import 'core/models/role.dart';
 import 'mock_data.dart';
 import 'theme.dart';
 
@@ -12,8 +17,9 @@ class ProgressTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final plan = context.watch<KhotwaStore>().currentPatientPlan;
     final days = s.isAr ? MockData.daysAr : MockData.daysEn;
-    final sessionPts = (s.points - 450);
+    final sessionPts = math.max(0, s.points - 450);
     final items = [
       [Icons.fitness_center, s.tr('Exercises completed', 'تمارين مكتملة'), 300 + sessionPts],
       [Icons.gps_fixed, s.tr('Accuracy bonus', 'مكافأة الدقة'), 80],
@@ -61,8 +67,9 @@ class ProgressTab extends StatelessWidget {
                         fontSize: 18, fontWeight: FontWeight.w800, color: K.navy)),
                 const SizedBox(height: 6),
                 Text(
-                    s.tr('You are $pct% through Post-ACL rehabilitation. Keep it up!',
-                        'أنت وصلت $pct% في تأهيل ما بعد الرباط. كمّل!'),
+                    s.tr(
+                        'You are $pct% through ${plan?.titleEn ?? 'Post-ACL rehabilitation'}. Keep it up!',
+                        'أنت وصلت $pct% في ${plan?.titleAr ?? 'تأهيل ما بعد الرباط'}. كمّل!'),
                     style: const TextStyle(color: K.muted, height: 1.4)),
               ]),
             ),
@@ -139,12 +146,18 @@ class ProgressTab extends StatelessWidget {
                       sideTitles: SideTitles(
                         showTitles: true,
                         interval: 1,
-                        getTitlesWidget: (v, m) => Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(days[v.toInt()],
-                              style:
-                                  const TextStyle(fontSize: 10, color: K.muted)),
-                        ),
+                        getTitlesWidget: (v, m) {
+                          final idx = v.toInt();
+                          if (idx < 0 || idx >= days.length) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(days[idx],
+                                style: const TextStyle(
+                                    fontSize: 10, color: K.muted)),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -179,6 +192,9 @@ class ProfileTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final store = context.watch<KhotwaStore>();
+    final patient = store.currentPatient;
+    final doctor = store.doctor;
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(20), children: [
         Text(s.tr('Profile', 'حسابي'),
@@ -187,11 +203,11 @@ class ProfileTab extends StatelessWidget {
         const SizedBox(height: 16),
         kCard(
           child: Row(children: [
-            const CircleAvatar(
+            CircleAvatar(
               radius: 32,
               backgroundColor: K.navy,
-              child: Text('AH',
-                  style: TextStyle(
+              child: Text(patient.initials,
+                  style: const TextStyle(
                       color: Colors.white,
                       fontSize: 20,
                       fontWeight: FontWeight.w800)),
@@ -199,16 +215,21 @@ class ProfileTab extends StatelessWidget {
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.tr(MockData.patientName, MockData.patientNameAr),
+                Text(s.tr(patient.nameEn, patient.nameAr),
                     style: const TextStyle(
                         fontSize: 18, fontWeight: FontWeight.w800, color: K.navy)),
                 const SizedBox(height: 2),
-                Text(s.tr('34 years • Male • Post-ACL (Right knee)',
-                        '34 سنة • ذكر • ما بعد الرباط (الركبة اليمنى)'),
+                Text(
+                    s.tr(
+                        '${patient.age} years • ${patient.gender == Gender.male ? 'Male' : 'Female'} • ${patient.diagnosisEn}',
+                        '${patient.age} سنة • ${patient.gender == Gender.male ? 'ذكر' : 'أنثى'} • ${patient.diagnosisAr}'),
                     style: const TextStyle(color: K.muted, fontSize: 12)),
                 const SizedBox(height: 2),
-                const Text('ahmed.hassan@demo.khotwa',
-                    style: TextStyle(color: K.muted, fontSize: 12)),
+                Text(
+                    patient.email.isEmpty
+                        ? 'ahmed.hassan@demo.khotwa'
+                        : patient.email,
+                    style: const TextStyle(color: K.muted, fontSize: 12)),
               ]),
             ),
           ]),
@@ -226,14 +247,40 @@ class ProfileTab extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.tr('Connected Doctor', 'الدكتور المتصل'),
                     style: const TextStyle(color: K.muted, fontSize: 12)),
-                Text(s.tr(MockData.doctorName, MockData.doctorNameAr),
+                Text(s.tr(doctor.fullNameEn, doctor.fullNameAr),
                     style: const TextStyle(
                         fontWeight: FontWeight.w800, color: K.navy)),
-                const Text(MockData.doctorCode,
-                    style: TextStyle(color: K.blue, fontWeight: FontWeight.w700)),
+                Text(doctor.code,
+                    style: const TextStyle(
+                        color: K.blue, fontWeight: FontWeight.w700)),
               ]),
             ),
             statusChip(s.tr('Connected', 'متصل'), K.green, icon: Icons.link),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        kCard(
+          onTap: () => context.read<KhotwaStore>().setRole(Role.doctor),
+          child: Row(children: [
+            const CircleAvatar(
+                radius: 24,
+                backgroundColor: K.tint,
+                child: Icon(Icons.medical_services_outlined, color: K.blue)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(s.tr('Doctor view', 'شاشة الدكتور'),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, color: K.navy)),
+                const SizedBox(height: 2),
+                Text(
+                    s.tr('Open the doctor console for this same patient',
+                        'افتح شاشة الدكتور لنفس المريض'),
+                    style: const TextStyle(color: K.muted, fontSize: 12)),
+              ]),
+            ),
+            Icon(s.isAr ? Icons.chevron_left : Icons.chevron_right,
+                color: K.muted),
           ]),
         ),
         const SizedBox(height: 14),
@@ -312,6 +359,7 @@ class ProfileTab extends StatelessWidget {
   }
 
   void _doctorSheet(BuildContext context, AppState s) {
+    final doctor = context.read<KhotwaStore>().doctor;
     showModalBottomSheet(
       context: context,
       backgroundColor: K.surface,
@@ -326,23 +374,24 @@ class ProfileTab extends StatelessWidget {
                 backgroundColor: K.tint,
                 child: Icon(Icons.medical_services, color: K.blue, size: 36)),
             const SizedBox(height: 12),
-            Text(s.tr(MockData.doctorName, MockData.doctorNameAr),
+            Text(s.tr(doctor.fullNameEn, doctor.fullNameAr),
                 style: const TextStyle(
                     fontSize: 20, fontWeight: FontWeight.w800, color: K.navy)),
             const SizedBox(height: 4),
-            Text(s.tr(MockData.doctorSpecEn, MockData.doctorSpecAr),
+            Text(s.tr(doctor.specialtyEn, doctor.specialtyAr),
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: K.muted)),
             const SizedBox(height: 4),
-            const Text(MockData.doctorCode,
-                style: TextStyle(color: K.blue, fontWeight: FontWeight.w700)),
+            Text(doctor.code,
+                style: const TextStyle(color: K.blue, fontWeight: FontWeight.w700)),
             const SizedBox(height: 18),
             FilledButton.icon(
               onPressed: () {
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(s.tr('Message sent to Dr. Tarek (demo).',
-                        'تم إرسال رسالة لـ د. طارق (تجريبي).'))));
+                    content: Text(s.tr(
+                        'Message sent to ${doctor.fullNameEn} (demo).',
+                        'تم إرسال رسالة لـ ${doctor.fullNameAr} (تجريبي).'))));
               },
               icon: const Icon(Icons.chat_bubble_outline),
               label: Text(s.tr('Message Doctor', 'راسل الدكتور')),

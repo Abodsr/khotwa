@@ -1,14 +1,16 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'core/khotwa_store.dart';
+import 'core/models/treatment_plan.dart';
 import 'main.dart';
 import 'mock_data.dart';
 import 'theme.dart';
@@ -297,12 +299,17 @@ class AiSessionScreen extends StatefulWidget {
   State<AiSessionScreen> createState() => _AiSessionScreenState();
 }
 
-class _AiSessionScreenState extends State<AiSessionScreen> {
+class _AiSessionScreenState extends State<AiSessionScreen>
+    with SingleTickerProviderStateMixin {
   CameraController? _cameraController;
-  late final PoseDetector _poseDetector;
+  PoseDetector? _poseDetector;
   bool _isCameraInitialized = false;
+  bool _cameraUnavailable = false;
   bool _isProcessingFrame = false;
+  bool _finishedSession = false;
   int _cameraIndex = 0;
+
+  late final AnimationController _demoAnim;
 
   List<Pose> _poses = [];
   Size? _imageSize;
@@ -321,53 +328,113 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
 
   Exercise get ex => widget.exercise;
 
+  bool get _supportsLiveCamera =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
   @override
   void initState() {
     super.initState();
-    _poseDetector = PoseDetector(
-      options: PoseDetectorOptions(mode: PoseDetectionMode.stream),
+    _demoAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
     );
+    if (_supportsLiveCamera) {
+      try {
+        _poseDetector = PoseDetector(
+          options: PoseDetectorOptions(mode: PoseDetectionMode.stream),
+        );
+      } catch (e) {
+        debugPrint('PoseDetector init error: $e');
+      }
+    }
     _initCamera();
   }
 
+  void _enterDemoCameraFallback() {
+    if (!mounted || _finishedSession) return;
+    setState(() {
+      _cameraUnavailable = true;
+      _isCameraInitialized = false;
+      _coach = Coach.gray;
+    });
+    if (!_paused && !_demoAnim.isAnimating) {
+      _demoAnim.repeat(reverse: true);
+    }
+  }
+
   Future<void> _initCamera() async {
-    final status = await Permission.camera.request();
-    if (status != PermissionStatus.granted || cameras.isEmpty) {
-      _setCoach(Coach.gray);
+    if (!_supportsLiveCamera) {
+      _enterDemoCameraFallback();
       return;
     }
 
-    final frontIdx = cameras.indexWhere(
-        (c) => c.lensDirection == CameraLensDirection.front);
-    _cameraIndex = frontIdx != -1 ? frontIdx : 0;
+    try {
+      final status = await Permission.camera.request();
+      if (!mounted || _finishedSession) return;
+      if (status != PermissionStatus.granted) {
+        _enterDemoCameraFallback();
+        return;
+      }
 
-    await _startCameraStream(cameras[_cameraIndex]);
+      if (cameras.isEmpty) {
+        cameras = await availableCameras();
+      }
+      if (!mounted || _finishedSession || cameras.isEmpty) {
+        _enterDemoCameraFallback();
+        return;
+      }
+
+      final frontIdx = cameras.indexWhere(
+          (c) => c.lensDirection == CameraLensDirection.front);
+      _cameraIndex = frontIdx != -1 ? frontIdx : 0;
+
+      await _startCameraStream(cameras[_cameraIndex]);
+    } catch (e) {
+      debugPrint('Camera init error: $e');
+      _enterDemoCameraFallback();
+    }
   }
 
   Future<void> _startCameraStream(CameraDescription camera) async {
-    await _cameraController?.dispose();
+    final old = _cameraController;
+    _cameraController = null;
+    if (old != null) {
+      try {
+        if (old.value.isStreamingImages) {
+          await old.stopImageStream();
+        }
+      } catch (_) {}
+      await old.dispose();
+    }
 
-    _cameraController = CameraController(
+    final controller = CameraController(
       camera,
       ResolutionPreset.medium,
       enableAudio: false,
-      imageFormatGroup: Platform.isAndroid
+      imageFormatGroup: defaultTargetPlatform == TargetPlatform.android
           ? ImageFormatGroup.nv21
           : ImageFormatGroup.bgra8888,
     );
+    _cameraController = controller;
 
     try {
-      await _cameraController!.initialize();
-      if (!mounted) return;
+      await controller.initialize();
+      if (!mounted || _finishedSession) return;
 
-      setState(() => _isCameraInitialized = true);
+      setState(() {
+        _cameraUnavailable = false;
+        _isCameraInitialized = true;
+      });
 
-      await _cameraController!.startImageStream((CameraImage image) {
-        if (_paused || _isProcessingFrame) return;
+      await controller.startImageStream((CameraImage image) {
+        if (_paused || _isProcessingFrame || _finishedSession) return;
         _processCameraImage(image, camera);
       });
     } catch (e) {
       debugPrint('Camera error: $e');
+      _enterDemoCameraFallback();
     }
   }
 
@@ -380,15 +447,17 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
 
   Future<void> _processCameraImage(
       CameraImage image, CameraDescription camera) async {
+    if (_poseDetector == null || _finishedSession) return;
     _isProcessingFrame = true;
     try {
       final inputImage = _inputImageFromCameraImage(image, camera);
       if (inputImage == null) return;
 
-      final poses = await _poseDetector.processImage(inputImage);
-      if (!mounted) return;
+      final poses = await _poseDetector!.processImage(inputImage);
+      if (!mounted || _finishedSession) return;
 
       _analyzePose(poses);
+      if (!mounted || _finishedSession) return;
 
       setState(() {
         _poses = poses;
@@ -471,9 +540,9 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
       CameraImage image, CameraDescription camera) {
     final sensorOrientation = camera.sensorOrientation;
     InputImageRotation? rotation;
-    if (Platform.isIOS) {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
       rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
-    } else if (Platform.isAndroid) {
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
       const orientations = {
         DeviceOrientation.portraitUp: 0,
         DeviceOrientation.landscapeLeft: 90,
@@ -490,7 +559,7 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
     _imageRotation = rotation;
 
     final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null) return null;
+    if (format == null || image.planes.isEmpty) return null;
 
     final plane = image.planes.first;
     return InputImage.fromBytes(
@@ -504,26 +573,39 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
     );
   }
 
+  Future<void> _stopCameraSafely() async {
+    final controller = _cameraController;
+    if (controller == null) return;
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
+    _finishedSession = true;
     _timer?.cancel();
+    _demoAnim.dispose();
     _cameraController?.dispose();
-    _poseDetector.close();
+    _poseDetector?.close();
     super.dispose();
   }
 
   void _setCoach(Coach c) {
     _timer?.cancel();
+    if (!mounted || _finishedSession) return;
     setState(() => _coach = c);
     if (c != Coach.green && c != Coach.gray) {
       _timer = Timer(const Duration(milliseconds: 3200), () {
-        if (mounted) setState(() => _coach = Coach.green);
+        if (mounted && !_finishedSession) setState(() => _coach = Coach.green);
       });
     }
   }
 
   void _addRep() {
-    if (_paused) return;
+    if (_paused || _finishedSession) return;
     setState(() {
       _reps++;
       _coach = Coach.green;
@@ -533,32 +615,55 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
   }
 
   void _warn() {
-    if (_paused) return;
+    if (_paused || _finishedSession) return;
     _warnCycle++;
     _flagged++;
     _setCoach(_warnCycle.isOdd ? Coach.amber : Coach.red);
   }
 
   void _lowConfidence() {
-    if (_paused) return;
+    if (_paused || _finishedSession) return;
     _setCoach(Coach.gray);
   }
 
   void _togglePause() {
     setState(() => _paused = !_paused);
+    if (_cameraUnavailable) {
+      if (_paused) {
+        _demoAnim.stop();
+      } else if (!_demoAnim.isAnimating) {
+        _demoAnim.repeat(reverse: true);
+      }
+    }
   }
 
   void _finish() {
-    _cameraController?.stopImageStream();
+    if (_finishedSession) return;
+    _finishedSession = true;
+    _timer?.cancel();
+    _demoAnim.stop();
+    _stopCameraSafely();
+    final store = context.read<KhotwaStore>();
+    final levelBefore = store.currentPatientPlan?.levelNumber;
     final s = context.read<AppState>();
     final correct = _reps;
-    final wasNew = s.completeExercise(ex);
+    final wasNew = s.completeExercise(
+      ex,
+      correctReps: correct,
+      incorrectReps: _flagged,
+    );
+    final planAfter = store.currentPatientPlan;
+    final levelCompleted = planAfter != null &&
+        (planAfter.status == PlanStatus.completed ||
+            planAfter.awaitingLevelApproval ||
+            (levelBefore != null && planAfter.levelNumber > levelBefore));
     Navigator.of(context).pushReplacement(MaterialPageRoute(
       builder: (_) => ExerciseCompletedScreen(
         exercise: ex,
         correct: correct,
         incorrect: _flagged,
         pointsAwarded: wasNew,
+        completedLevelNumber: levelCompleted ? levelBefore : null,
       ),
     ));
   }
@@ -566,8 +671,13 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
   Future<void> _pain() async {
     _timer?.cancel();
     setState(() => _paused = true);
+    _demoAnim.stop();
+    await _stopCameraSafely();
+    if (!mounted) return;
+    final store = context.read<KhotwaStore>();
+    final doctor = store.doctor;
     final s = context.read<AppState>();
-    s.reportPain();
+    s.reportPain(correctReps: _reps, incorrectReps: _flagged);
     await showDialog(
       context: context,
       barrierDismissible: false,
@@ -577,8 +687,9 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
         title: Text(s.tr('Stop immediately', 'توقف فوراً'),
             style: const TextStyle(color: K.red, fontWeight: FontWeight.w800)),
         content: Text(
-          s.tr('Stop immediately. Do not push through pain. Dr. Tarek has been notified.',
-              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ د. طارق.'),
+          s.tr(
+              'Stop immediately. Do not push through pain. ${doctor.fullNameEn} has been notified.',
+              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ ${doctor.fullNameAr}.'),
           textAlign: TextAlign.center,
         ),
         actions: [
@@ -747,17 +858,30 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
                   children: [
                     if (_isCameraInitialized && _cameraController != null)
                       CameraPreview(_cameraController!)
+                    else if (_cameraUnavailable)
+                      AnimatedBuilder(
+                        animation: _demoAnim,
+                        builder: (_, __) => CustomPaint(
+                          painter: SkeletonPainter(
+                            t: Curves.easeInOut.transform(_demoAnim.value),
+                            color: skelColor,
+                            dark: true,
+                          ),
+                        ),
+                      )
                     else
                       const Center(child: CircularProgressIndicator()),
 
-                    if (_isCameraInitialized && _imageSize != null)
+                    if (_isCameraInitialized &&
+                        _cameraController != null &&
+                        _imageSize != null)
                       CustomPaint(
                         painter: RealPosePainter(
                           poses: _poses,
                           imageSize: _imageSize!,
                           rotation: _imageRotation,
                           cameraLensDirection:
-                              cameras[_cameraIndex].lensDirection,
+                              _cameraController!.description.lensDirection,
                           color: skelColor,
                           kneeAngle: _currentKneeAngle,
                         ),
@@ -774,10 +898,19 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(children: [
-                          const Icon(Icons.fiber_manual_record,
-                              color: K.red, size: 12),
+                          Icon(
+                              _cameraUnavailable
+                                  ? Icons.smart_display_rounded
+                                  : Icons.fiber_manual_record,
+                              color: _cameraUnavailable ? K.amber : K.red,
+                              size: 12),
                           const SizedBox(width: 4),
-                          Text(_paused ? s.tr('PAUSED', 'متوقف') : 'LIVE',
+                          Text(
+                              _paused
+                                  ? s.tr('PAUSED', 'متوقف')
+                                  : (_cameraUnavailable
+                                      ? s.tr('DEMO', 'تجريبي')
+                                      : 'LIVE'),
                               style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11,
@@ -806,7 +939,10 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
                 width: 84,
                 height: 84,
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0, end: _reps / ex.reps),
+                  tween: Tween(
+                    begin: 0,
+                    end: ex.reps > 0 ? (_reps / ex.reps).clamp(0.0, 1.0) : 0.0,
+                  ),
                   duration: const Duration(milliseconds: 400),
                   builder: (_, v, __) => Stack(alignment: Alignment.center, children: [
                     SizedBox.expand(
@@ -823,18 +959,28 @@ class _AiSessionScreenState extends State<AiSessionScreen> {
                   ]),
                 ),
               ),
-              const SizedBox(width: 18),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.tr('REPS', 'التكرارات'),
-                    style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                Text(
-                    '${_reps.toString().padLeft(2, '0')} / ${ex.reps}',
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 40,
-                        fontWeight: FontWeight.w800)),
-              ]),
-              const Spacer(),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s.tr('REPS', 'التكرارات'),
+                        style: const TextStyle(
+                            color: Colors.white54, fontSize: 12)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                          '${_reps.toString().padLeft(2, '0')} / ${ex.reps}',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 40,
+                              fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Text(s.tr('Flagged', 'ملاحظات'),
                     style: const TextStyle(color: Colors.white54, fontSize: 12)),
@@ -908,21 +1054,28 @@ class ExerciseCompletedScreen extends StatelessWidget {
   final Exercise exercise;
   final int correct, incorrect;
   final bool pointsAwarded;
+  final int? completedLevelNumber;
   const ExerciseCompletedScreen({
     super.key,
     required this.exercise,
     required this.correct,
     required this.incorrect,
     required this.pointsAwarded,
+    this.completedLevelNumber,
   });
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final plan = context.watch<KhotwaStore>().currentPatientPlan;
     final next = s.nextExercise;
-    final allDone = next == null;
+    final levelFinished = completedLevelNumber != null ||
+        next == null ||
+        (plan?.awaitingLevelApproval ?? false) ||
+        plan?.status == PlanStatus.completed;
     final total = correct + incorrect;
     final acc = total == 0 ? 100 : (correct * 100 / total).round();
+    final levelLabel = completedLevelNumber ?? plan?.levelNumber ?? 2;
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -982,16 +1135,21 @@ class ExerciseCompletedScreen extends StatelessWidget {
             const Spacer(),
             FilledButton(
               onPressed: () {
-                if (allDone) {
+                if (levelFinished) {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
-                      builder: (_) => const Level2CompletedScreen()));
+                      builder: (_) => Level2CompletedScreen(
+                            completedLevelNumber: levelLabel,
+                          )));
                 } else {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
                       builder: (_) => AiSessionScreen(exercise: next)));
                 }
               },
-              child: Text(allDone
-                  ? s.tr('Finish Level 2', 'إنهاء المستوى 2')
+              child: Text(levelFinished
+                  ? (plan?.status == PlanStatus.completed
+                      ? s.tr('Finish Plan', 'إنهاء الخطة')
+                      : s.tr('Finish Level $levelLabel',
+                          'إنهاء المستوى $levelLabel'))
                   : s.tr('Next Exercise', 'التمرين التالي')),
             ),
             const SizedBox(height: 8),
@@ -1020,13 +1178,22 @@ class ExerciseCompletedScreen extends StatelessWidget {
       );
 }
 
-// ------------------------------------------------- Level 2 completed page
+// ------------------------------------------------- Level completed page
 class Level2CompletedScreen extends StatelessWidget {
-  const Level2CompletedScreen({super.key});
+  final int? completedLevelNumber;
+  const Level2CompletedScreen({super.key, this.completedLevelNumber});
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final store = context.watch<KhotwaStore>();
+    final plan = store.currentPatientPlan;
+    final doctor = store.doctor;
+    final isPlanDone = plan?.status == PlanStatus.completed;
+    final awaiting = plan?.awaitingLevelApproval ?? true;
+    final levelNum = completedLevelNumber ?? plan?.levelNumber ?? 2;
+    final nextNum = plan != null && !awaiting ? plan.levelNumber : levelNum + 1;
+
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1035,19 +1202,45 @@ class Level2CompletedScreen extends StatelessWidget {
             const Spacer(),
             const Icon(Icons.emoji_events_rounded, color: K.amber, size: 110),
             const SizedBox(height: 16),
-            Text(s.tr('Level 2 Completed!', 'تم إكمال المستوى 2!'),
+            Text(
+                isPlanDone
+                    ? s.tr('Treatment Plan Completed!', 'تم إكمال خطة العلاج!')
+                    : s.tr('Level $levelNum Completed!',
+                        'تم إكمال المستوى $levelNum!'),
+                textAlign: TextAlign.center,
                 style: const TextStyle(
                     fontSize: 28, fontWeight: FontWeight.w800, color: K.navy)),
             const SizedBox(height: 14),
-            statusChip(
-                s.tr('Submitted for Dr. Tarek\'s Approval',
-                    'تم الإرسال لموافقة د. طارق'),
-                K.amber,
-                icon: Icons.schedule),
+            if (isPlanDone)
+              statusChip(
+                s.tr('All levels completed', 'كل المستويات اكتملت'),
+                K.green,
+                icon: Icons.verified,
+              )
+            else if (awaiting)
+              statusChip(
+                  s.tr('Submitted for ${doctor.fullNameEn}\'s Approval',
+                      'تم الإرسال لموافقة ${doctor.fullNameAr}'),
+                  K.amber,
+                  icon: Icons.schedule)
+            else
+              statusChip(
+                  s.tr('Level $nextNum Unlocked', 'المستوى $nextNum اتفتح'),
+                  K.green,
+                  icon: Icons.lock_open_rounded),
             const SizedBox(height: 18),
             Text(
-              s.tr('Level 3 will unlock once your doctor reviews your results.',
-                  'المستوى 3 هيتفتح بعد ما دكتورك يراجع نتايجك.'),
+              isPlanDone
+                  ? s.tr(
+                      'Amazing work! You completed your rehabilitation plan with ${doctor.fullNameEn}.',
+                      'مجهود رائع! خلّصت خطة التأهيل بتاعتك مع ${doctor.fullNameAr}.')
+                  : awaiting
+                      ? s.tr(
+                          'Level $nextNum will unlock once your doctor reviews your results.',
+                          'المستوى $nextNum هيتفتح بعد ما دكتورك يراجع نتايجك.')
+                      : s.tr(
+                          'Level $nextNum is ready in My Plan whenever you want to start.',
+                          'المستوى $nextNum جاهز في خطتي في أي وقت تحب تبدأ فيه.'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: K.muted, height: 1.5),
             ),
