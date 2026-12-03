@@ -1,11 +1,11 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
 
 import 'ai_session_screen.dart';
-import 'core/khotwa_store.dart';
+import 'main.dart';
 import 'mock_data.dart';
-import 'shared/widgets/role_switcher.dart';
 import 'plan_screens.dart';
 import 'progress_profile_screens.dart';
 import 'theme.dart';
@@ -41,7 +41,7 @@ class MainShell extends StatelessWidget {
 
 void startAiSession(BuildContext context, [Exercise? ex]) {
   final s = context.read<AppState>();
-  final target = ex ?? s.nextExercise ?? s.activeExercises.last;
+  final target = ex ?? s.nextExercise ?? MockData.exercises.last;
   Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => AiSessionScreen(exercise: target)));
 }
@@ -60,26 +60,16 @@ class _BottomBar extends StatelessWidget {
         child: InkWell(
           onTap: () => onTap(i),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(sel ? activeIcon : icon, color: sel ? K.navy : K.muted),
-                const SizedBox(height: 2),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-                        color: sel ? K.navy : K.muted),
-                  ),
-                ),
-              ],
-            ),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(sel ? activeIcon : icon, color: sel ? K.navy : K.muted),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                      color: sel ? K.navy : K.muted)),
+            ]),
           ),
         ),
       );
@@ -95,7 +85,7 @@ class _BottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 68,
+          height: 64,
           child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             item(0, Icons.home_outlined, Icons.home_rounded, s.tr('Home', 'الرئيسية')),
             item(1, Icons.route_outlined, Icons.route, s.tr('My Plan', 'خطتي')),
@@ -141,24 +131,26 @@ class HomeDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final plan = context.watch<KhotwaStore>().currentPatientPlan;
-    final total = s.activeTotalCount;
-    final doneToday = s.activeDoneCount;
+    final userName = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+    final greetingName = userName.isEmpty
+        ? (s.isAr ? 'صديقتنا' : 'there')
+        : userName;
+    final total = MockData.exercises.length;
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(20), children: [
         Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(
-                  s.tr('Welcome back, ${s.patient.nameEn.split(' ').first}',
-                      'أهلاً بعودتك يا ${s.patient.nameAr.split(' ').first}'),
+                  s.tr('Welcome back, $greetingName',
+                      'أهلاً بعودتك يا $greetingName'),
                   style: const TextStyle(
                       fontSize: 22, fontWeight: FontWeight.w800, color: K.navy)),
               Text(s.tr('Let\'s take today\'s step.', 'يلا نخطو خطوة النهاردة.'),
                   style: const TextStyle(color: K.muted)),
             ]),
           ),
-          const RoleSwitcher(compact: true),
+          const LangToggle(),
           const SizedBox(width: 8),
           Stack(clipBehavior: Clip.none, children: [
             IconButton.filledTonal(
@@ -190,19 +182,12 @@ class HomeDashboard extends StatelessWidget {
             Row(children: [
               Expanded(
                 child: Text(
-                    s.tr(
-                      plan?.titleEn ?? 'Post-ACL Knee Rehabilitation',
-                      plan?.titleAr ?? 'تأهيل الركبة بعد الرباط الصليبي',
-                    ),
+                    s.tr('Post-ACL Knee Rehabilitation',
+                        'تأهيل الركبة بعد الرباط الصليبي'),
                     style: const TextStyle(
                         fontSize: 17, fontWeight: FontWeight.w800, color: K.navy)),
               ),
-              statusChip(
-                  s.tr(
-                    'Level ${plan?.levelNumber ?? 2} of ${plan?.levelCount ?? 3}',
-                    'المستوى ${plan?.levelNumber ?? 2} من ${plan?.levelCount ?? 3}',
-                  ),
-                  K.blue),
+              statusChip(s.tr('Level 2 of 3', 'المستوى 2 من 3'), K.blue),
             ]),
             const SizedBox(height: 14),
             Row(children: [
@@ -247,19 +232,12 @@ class HomeDashboard extends StatelessWidget {
                 icon: Icons.today),
             const SizedBox(height: 10),
             Text(
-                plan != null
-                    ? s.tr(
-                        'Level ${plan.levelNumber} – ${plan.activeLevel.titleEn}',
-                        'المستوى ${plan.levelNumber} – ${plan.activeLevel.titleAr}',
-                      )
-                    : s.tr('Week 3 – Lower Limb Stability',
-                        'الأسبوع 3 – ثبات الطرف السفلي'),
+                s.tr('Week 3 – Lower Limb Stability',
+                    'الأسبوع 3 – ثبات الطرف السفلي'),
                 style: const TextStyle(
                     fontSize: 20, fontWeight: FontWeight.w800, color: K.navy)),
             const SizedBox(height: 6),
-            Text(
-                s.tr('$total Exercises • ${total * 5} mins',
-                    '$total تمارين • ${total * 5} دقيقة'),
+            Text(s.tr('3 Exercises • 15 mins', '3 تمارين • 15 دقيقة'),
                 style: const TextStyle(color: K.muted)),
             const SizedBox(height: 16),
             FilledButton.icon(
@@ -272,7 +250,7 @@ class HomeDashboard extends StatelessWidget {
         const SizedBox(height: 16),
         // Stats
         Row(children: [
-          _stat(context, '$doneToday/$total',
+          _stat(context, '${s.doneCount}/$total',
               s.tr('Exercises Today', 'تمارين اليوم'), Icons.fitness_center,
               () => s.setTab(1)),
           const SizedBox(width: 10),
@@ -340,17 +318,11 @@ class HomeDashboard extends StatelessWidget {
           bottomTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              getTitlesWidget: (v, meta) {
-                final idx = v.toInt();
-                if (idx < 0 || idx >= days.length) {
-                  return const SizedBox.shrink();
-                }
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(days[idx],
-                      style: const TextStyle(fontSize: 10, color: K.muted)),
-                );
-              },
+              getTitlesWidget: (v, meta) => Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(days[v.toInt()],
+                    style: const TextStyle(fontSize: 10, color: K.muted)),
+              ),
             ),
           ),
         ),

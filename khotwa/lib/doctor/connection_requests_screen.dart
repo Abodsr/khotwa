@@ -1,21 +1,22 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/khotwa_store.dart';
 import '../core/l10n.dart';
-import '../core/models/app_notification.dart';
-import '../core/models/connection_request.dart';
-import '../core/models/patient.dart';
 import '../shared/widgets/empty_state.dart';
 import '../theme.dart';
 
-/// Screen 3 — Connection Requests.
-///
-/// Accepting here is what unlocks the patient app: the same store flips the
-/// patient's status from pending to accepted, and the patient shell rebuilds
-/// straight into the home dashboard.
+// ------------------------------------------------------------
+// Connection Requests — Firestore
+
 class ConnectionRequestsScreen extends StatefulWidget {
-  const ConnectionRequestsScreen({super.key, required this.onOpenPatients});
+  const ConnectionRequestsScreen({
+    super.key,
+    required this.onOpenPatients,
+  });
 
   final VoidCallback onOpenPatients;
 
@@ -24,9 +25,22 @@ class ConnectionRequestsScreen extends StatefulWidget {
       _ConnectionRequestsScreenState();
 }
 
-class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
+class _ConnectionRequestsScreenState
+    extends State<ConnectionRequestsScreen>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
+  late final TabController _tabs =
+  TabController(length: 3, vsync: this);
+
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  String? get _doctorUid => FirebaseAuth.instance.currentUser?.uid;
+
+  CollectionReference<Map<String, dynamic>> get _requests {
+    return _firestore
+        .collection('doctors')
+        .doc(_doctorUid)
+        .collection('requests');
+  }
 
   @override
   void dispose() {
@@ -36,10 +50,73 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final store = context.watch<KhotwaStore>();
-    final pending = store.pendingRequests;
-    final accepted = store.acceptedRequests;
-    final rejected = store.rejectedRequests;
+    final doctorUid = _doctorUid;
+
+    if (doctorUid == null) {
+      return Center(
+        child: Text(
+          context.tr(
+            'Please log in again.',
+            'من فضلك سجّل الدخول مرة أخرى.',
+          ),
+        ),
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _requests
+          .orderBy('requestedAt', descending: true)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                context.tr(
+                  'Could not load requests: ${snapshot.error}',
+                  'حصل خطأ أثناء تحميل الطلبات: ${snapshot.error}',
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
+        final documents = snapshot.data?.docs ?? [];
+
+        final pending = documents
+            .where((doc) => doc.data()['status'] == 'pending')
+            .toList();
+
+        final accepted = documents
+            .where((doc) => doc.data()['status'] == 'accepted')
+            .toList();
+
+        final rejected = documents
+            .where((doc) => doc.data()['status'] == 'rejected')
+            .toList();
+
+        return _buildContent(
+          pending: pending,
+          accepted: accepted,
+          rejected: rejected,
+        );
+      },
+    );
+  }
+
+  Widget _buildContent({
+    required List<QueryDocumentSnapshot<Map<String, dynamic>>> pending,
+    required List<QueryDocumentSnapshot<Map<String, dynamic>>> accepted,
+    required List<QueryDocumentSnapshot<Map<String, dynamic>>> rejected,
+  }) {
     final width = MediaQuery.sizeOf(context).width;
 
     return Center(
@@ -50,24 +127,36 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(
-                  width >= 900 ? 24 : 16, 20, width >= 900 ? 24 : 16, 0),
+                width >= 900 ? 24 : 16,
+                20,
+                width >= 900 ? 24 : 16,
+                0,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    context.tr('Connection requests', 'طلبات الاتصال'),
+                    context.tr(
+                      'Connection requests',
+                      'طلبات الاتصال',
+                    ),
                     style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: K.navy),
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: K.navy,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     context.tr(
-                      'Patients who used your code ${store.doctor.code}. Accepting adds them to My Patients and unlocks their app.',
-                      'المرضى اللي استخدموا كودك ${store.doctor.code}. القبول بيضيفهم للمرضى ويفتح تطبيقهم.',
+                      'Patients who used your doctor code.',
+                      'المرضى اللي استخدموا كود الدكتور الخاص بيك.',
                     ),
-                    style: const TextStyle(fontSize: 12.5, color: K.muted, height: 1.4),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: K.muted,
+                      height: 1.4,
+                    ),
                   ),
                   const SizedBox(height: 14),
                   TabBar(
@@ -80,16 +169,28 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
                     indicatorWeight: 3,
                     dividerColor: Colors.transparent,
                     labelStyle: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 13),
-                    unselectedLabelStyle: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 13),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
                     tabs: [
-                      Tab(text: context.tr('Pending (${pending.length})',
-                          'معلّقة (${pending.length})')),
-                      Tab(text: context.tr('Accepted (${accepted.length})',
-                          'مقبولة (${accepted.length})')),
-                      Tab(text: context.tr('Rejected (${rejected.length})',
-                          'مرفوضة (${rejected.length})')),
+                      Tab(
+                        text: context.tr(
+                          'Pending (${pending.length})',
+                          'معلّقة (${pending.length})',
+                        ),
+                      ),
+                      Tab(
+                        text: context.tr(
+                          'Accepted (${accepted.length})',
+                          'مقبولة (${accepted.length})',
+                        ),
+                      ),
+                      Tab(
+                        text: context.tr(
+                          'Rejected (${rejected.length})',
+                          'مرفوضة (${rejected.length})',
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -100,42 +201,9 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
               child: TabBarView(
                 controller: _tabs,
                 children: [
-                  _RequestList(
-                    requests: pending,
-                    emptyTitle: context.tr('No pending connection requests',
-                        'مفيش طلبات اتصال معلّقة'),
-                    emptyMessage: context.tr(
-                      'New requests appear the moment a patient enters your code.',
-                      'الطلبات الجديدة بتظهر أول ما مريض يكتب كودك.',
-                    ),
-                    builder: (request) => _PendingCard(
-                      request: request,
-                      onAccept: () => _accept(request),
-                      onReject: () => _reject(request),
-                    ),
-                  ),
-                  _RequestList(
-                    requests: accepted,
-                    emptyTitle: context.tr('No accepted requests yet',
-                        'مفيش طلبات مقبولة بعد'),
-                    emptyMessage: context.tr(
-                      'Accepted patients move to My Patients with their plan.',
-                      'المرضى المقبولين بيروحوا للمرضى مع خطتهم.',
-                    ),
-                    builder: (request) => _AcceptedCard(
-                      request: request,
-                      onOpenPatients: widget.onOpenPatients,
-                    ),
-                  ),
-                  _RequestList(
-                    requests: rejected,
-                    emptyTitle: context.tr('Nothing rejected', 'مفيش طلبات مرفوضة'),
-                    emptyMessage: context.tr(
-                      'Rejected requests stay here with the reason you gave.',
-                      'الطلبات المرفوضة بتفضل هنا مع السبب.',
-                    ),
-                    builder: (request) => _RejectedCard(request: request),
-                  ),
+                  _buildRequestList(pending, type: 'pending'),
+                  _buildRequestList(accepted, type: 'accepted'),
+                  _buildRequestList(rejected, type: 'rejected'),
                 ],
               ),
             ),
@@ -145,49 +213,183 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
     );
   }
 
-  void _accept(ConnectionRequest request) {
-    final store = context.read<KhotwaStore>();
-    final messenger = ScaffoldMessenger.of(context);
-    final patient = store.acceptRequest(request.id);
-    if (patient == null) return;
-
-    final isCurrentPatient = patient.id == store.currentPatientId;
-    messenger.showSnackBar(SnackBar(
-      content: Text(isCurrentPatient
+  Widget _buildRequestList(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> requests, {
+        required String type,
+      }) {
+    if (requests.isEmpty) {
+      final title = type == 'pending'
           ? context.tr(
-              '${patient.nameEn} connected — the patient app is unlocked',
-              '${patient.nameAr} اتصل — تطبيق المريض اتفتح',
-            )
+        'No pending connection requests',
+        'مفيش طلبات اتصال معلّقة',
+      )
+          : type == 'accepted'
+          ? context.tr(
+        'No accepted requests yet',
+        'مفيش طلبات مقبولة لسه',
+      )
           : context.tr(
-              '${patient.nameEn} is now in My Patients',
-              '${patient.nameAr} بقى في قائمة المرضى',
-            )),
-      behavior: SnackBarBehavior.floating,
-    ));
+        'No rejected requests',
+        'مفيش طلبات مرفوضة',
+      );
+
+      final message = type == 'pending'
+          ? context.tr(
+        'New requests appear when a patient enters your code.',
+        'الطلبات الجديدة هتظهر لما مريض يدخل الكود بتاعك.',
+      )
+          : '';
+
+      return EmptyState(
+        icon: Icons.person_add_alt_1_rounded,
+        title: title,
+        message: message,
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      itemCount: requests.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final doc = requests[index];
+
+        return _RequestCard(
+          data: doc.data(),
+          type: type,
+          onAccept: type == 'pending'
+              ? () => _acceptRequest(doc)
+              : null,
+          onReject: type == 'pending'
+              ? () => _rejectRequest(doc)
+              : null,
+          onOpenPatients: widget.onOpenPatients,
+        );
+      },
+    );
   }
 
-  Future<void> _reject(ConnectionRequest request) async {
-    final patient = context.read<KhotwaStore>().patientById(request.patientId);
+  // ----------------------------------------------------------
+  // Accept request
+
+  Future<void> _acceptRequest(
+      QueryDocumentSnapshot<Map<String, dynamic>> requestDoc,
+      ) async {
+    final doctorUid = _doctorUid;
+
+    if (doctorUid == null) return;
+
+    final isAr = context.isArabicNow;
+
+    final data = requestDoc.data();
+    final patientUid = data['patientId'] as String?;
+
+    if (patientUid == null || patientUid.isEmpty) {
+      _showMessage(
+        isAr
+            ? 'بيانات المريض ناقصة.'
+            : 'Patient information is missing.',
+      );
+      return;
+    }
+
+    try {
+      final batch = _firestore.batch();
+
+      final patientRef = _firestore
+          .collection('doctors')
+          .doc(doctorUid)
+          .collection('patients')
+          .doc(patientUid);
+
+      // Add patient to this doctor's patient list.
+      batch.set(
+        patientRef,
+        {
+          'patientUid': patientUid,
+          'patientName': data['patientName'] ?? '',
+          'patientEmail': data['patientEmail'] ?? '',
+          'doctorUid': doctorUid,
+          'connectedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+
+      // Update request status.
+      batch.update(
+        requestDoc.reference,
+        {
+          'status': 'accepted',
+          'respondedAt': FieldValue.serverTimestamp(),
+        },
+      );
+
+      await batch.commit();
+
+      // Refresh the doctor's patients from Firestore.
+      await context.read<KhotwaStore>().refreshDoctorData();
+
+      if (!mounted) return;
+
+      _showMessage(
+        isAr
+            ? 'تم قبول المريض وإضافته لقائمة المرضى.'
+            : 'Patient accepted and added to My Patients.',
+      );
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        isAr
+            ? 'تعذر قبول الطلب: ${e.message ?? e.code}'
+            : 'Could not accept request: ${e.message ?? e.code}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        isAr ? 'حدث خطأ: $e' : 'Error: $e',
+      );
+    }
+  }
+
+  // ----------------------------------------------------------
+  // Reject request
+
+  Future<void> _rejectRequest(
+      QueryDocumentSnapshot<Map<String, dynamic>> requestDoc,
+      ) async {
+    final isAr = context.isArabicNow;
+
     final controller = TextEditingController();
+
     final reason = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: K.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+        ),
         title: Text(
-          context.tr('Reject request?', 'رفض الطلب؟'),
-          style: const TextStyle(fontWeight: FontWeight.w800, color: K.navy),
+          isAr ? 'رفض الطلب؟' : 'Reject request?',
+          style: const TextStyle(
+            fontWeight: FontWeight.w800,
+            color: K.navy,
+          ),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              context.tr(
-                '${patient?.nameEn ?? 'This patient'} will see the request as declined. The reason is optional.',
-                '${patient?.nameAr ?? 'المريض'} هيشوف الطلب مرفوض. السبب اختياري.',
+              isAr
+                  ? 'المريض هيشوف إن الطلب اترفض. السبب اختياري.'
+                  : 'The patient will see the request as declined. The reason is optional.',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: K.muted,
+                height: 1.45,
               ),
-              style: const TextStyle(fontSize: 12.5, color: K.muted, height: 1.45),
             ),
             const SizedBox(height: 14),
             TextField(
@@ -195,9 +397,9 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
               maxLines: 3,
               minLines: 1,
               decoration: InputDecoration(
-                labelText: context.tr('Reason (optional)', 'السبب (اختياري)'),
-                hintText: context.tr('e.g. needs a surgical review first',
-                    'مثلاً محتاج مراجعة جراحية الأول'),
+                labelText: isAr
+                    ? 'السبب (اختياري)'
+                    : 'Reason (optional)',
               ),
             ),
           ],
@@ -205,312 +407,305 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: Text(context.tr('Cancel', 'إلغاء')),
+            child: Text(isAr ? 'إلغاء' : 'Cancel'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, ''),
-            child: Text(context.tr('Reject without reason',
-                'رفض من غير سبب')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: Text(context.tr('Reject', 'رفض')),
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              controller.text,
+            ),
+            child: Text(isAr ? 'رفض' : 'Reject'),
           ),
         ],
       ),
     );
 
-    if (reason == null) return;
-    if (!mounted) return;
+    final reasonText = reason?.trim() ?? '';
+    controller.dispose();
 
-    final store = context.read<KhotwaStore>();
-    final messenger = ScaffoldMessenger.of(context);
-    final rejected = store.rejectRequest(request.id, reason: reason);
-    if (rejected == null) return;
-    messenger.showSnackBar(SnackBar(
-      content: Text(context.tr(
-        'Request from ${rejected.nameEn} declined',
-        'طلب ${rejected.nameAr} اترفض',
-      )),
-      behavior: SnackBarBehavior.floating,
-    ));
-  }
-}
+    if (reason == null || !mounted) return;
 
-class _RequestList extends StatelessWidget {
-  const _RequestList({
-    required this.requests,
-    required this.emptyTitle,
-    required this.emptyMessage,
-    required this.builder,
-  });
+    try {
+      await requestDoc.reference.update({
+        'status': 'rejected',
+        'rejectionReason': reasonText,
+        'respondedAt': FieldValue.serverTimestamp(),
+      });
 
-  final List<ConnectionRequest> requests;
-  final String emptyTitle;
-  final String emptyMessage;
-  final Widget Function(ConnectionRequest request) builder;
+      if (!mounted) return;
 
-  @override
-  Widget build(BuildContext context) {
-    if (requests.isEmpty) {
-      return EmptyState(
-        icon: Icons.person_add_alt_1_rounded,
-        title: emptyTitle,
-        message: emptyMessage,
+      _showMessage(
+        isAr ? 'تم رفض الطلب.' : 'Request rejected.',
+      );
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        isAr
+            ? 'تعذر رفض الطلب: ${e.message ?? e.code}'
+            : 'Could not reject request: ${e.message ?? e.code}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        isAr ? 'حدث خطأ: $e' : 'Error: $e',
       );
     }
-    final width = MediaQuery.sizeOf(context).width;
-    return ListView.separated(
-      padding: EdgeInsets.fromLTRB(
-          width >= 900 ? 24 : 16, 8, width >= 900 ? 24 : 16, 28),
-      itemCount: requests.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 12),
-      itemBuilder: (context, index) => builder(requests[index]),
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 }
 
-class _PendingCard extends StatelessWidget {
-  const _PendingCard({
-    required this.request,
+// ------------------------------------------------------------
+// Firestore Request Card
+
+class _RequestCard extends StatelessWidget {
+  const _RequestCard({
+    required this.data,
+    required this.type,
     required this.onAccept,
     required this.onReject,
+    required this.onOpenPatients,
   });
 
-  final ConnectionRequest request;
-  final VoidCallback onAccept;
-  final VoidCallback onReject;
-
-  @override
-  Widget build(BuildContext context) {
-    final patient = context.watch<KhotwaStore>().patientById(request.patientId);
-    if (patient == null) return const SizedBox.shrink();
-    final narrow = MediaQuery.sizeOf(context).width < 620;
-
-    final actions = narrow
-        ? Column(children: [
-            FilledButton.icon(
-              onPressed: onAccept,
-              icon: const Icon(Icons.check_rounded, size: 18),
-              label: Text(context.tr('Accept & unlock app',
-                  'اقبل وافتح التطبيق')),
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: onReject,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(44),
-                side: BorderSide(color: K.red.withValues(alpha: 0.5)),
-                foregroundColor: K.red,
-              ),
-              child: Text(context.tr('Reject', 'رفض')),
-            ),
-          ])
-        : Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: onReject,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 44),
-                  side: BorderSide(color: K.red.withValues(alpha: 0.5)),
-                  foregroundColor: K.red,
-                ),
-                child: Text(context.tr('Reject', 'رفض')),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              flex: 2,
-              child: FilledButton.icon(
-                onPressed: onAccept,
-                icon: const Icon(Icons.check_rounded, size: 18),
-                label: Text(context.tr('Accept & unlock app',
-                    'اقبل وافتح التطبيق')),
-                style:
-                    FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-              ),
-            ),
-          ]);
-
-    return kCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _PatientHeader(
-          patient: patient,
-          trailing: statusChip(
-            context.tr('Pending', 'معلّق'),
-            K.amber,
-            icon: Icons.schedule_rounded,
-          ),
-        ),
-        if (request.noteEn.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: K.bg,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              context.tr(request.noteEn, request.noteAr),
-              style: const TextStyle(
-                  fontSize: 12.5, height: 1.5, color: K.text),
-            ),
-          ),
-        ],
-        const SizedBox(height: 10),
-        Text(
-          context.tr(
-            'Requested ${relativeTimeLabel(request.requestedAt)} ago',
-            'اتطلب من ${relativeTimeLabel(request.requestedAt)}',
-          ),
-          style: const TextStyle(fontSize: 11.5, color: K.muted),
-        ),
-        const SizedBox(height: 14),
-        actions,
-      ]),
-    );
-  }
-}
-
-class _AcceptedCard extends StatelessWidget {
-  const _AcceptedCard({required this.request, required this.onOpenPatients});
-
-  final ConnectionRequest request;
+  final Map<String, dynamic> data;
+  final String type;
+  final VoidCallback? onAccept;
+  final VoidCallback? onReject;
   final VoidCallback onOpenPatients;
 
   @override
   Widget build(BuildContext context) {
-    final store = context.watch<KhotwaStore>();
-    final patient = store.patientById(request.patientId);
-    if (patient == null) return const SizedBox.shrink();
-    final plan = store.planFor(patient.id);
+    final name = data['patientName'] as String? ?? 'Patient';
+    final email = data['patientEmail'] as String? ?? '';
+    final reason = data['rejectionReason'] as String? ?? '';
+
+    final requestedTimestamp = data['requestedAt'];
+    final respondedTimestamp = data['respondedAt'];
+
+    final requestedAt = requestedTimestamp is Timestamp
+        ? requestedTimestamp.toDate()
+        : null;
+
+    final respondedAt = respondedTimestamp is Timestamp
+        ? respondedTimestamp.toDate()
+        : null;
+
+    final statusColor = type == 'pending'
+        ? K.amber
+        : type == 'accepted'
+        ? K.green
+        : K.red;
+
+    final statusText = type == 'pending'
+        ? context.tr('Pending', 'معلّق')
+        : type == 'accepted'
+        ? context.tr('Connected', 'متصل')
+        : context.tr('Rejected', 'مرفوض');
 
     return kCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _PatientHeader(
-          patient: patient,
-          trailing: statusChip(
-            context.tr('Connected', 'متصل'),
-            K.green,
-            icon: Icons.link_rounded,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          context.tr(
-            'Connected ${relativeTimeLabel(request.respondedAt ?? request.requestedAt)} ago',
-            'متصل من ${relativeTimeLabel(request.respondedAt ?? request.requestedAt)}',
-          ),
-          style: const TextStyle(fontSize: 11.5, color: K.muted),
-        ),
-        if (plan != null) ...[
-          const SizedBox(height: 10),
-          Row(children: [
-            const Icon(Icons.assignment_outlined, size: 15, color: K.blue),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                context.tr(
-                  '${plan.titleEn} • Level ${plan.levelNumber} of ${plan.levelCount}',
-                  '${plan.titleAr} • المستوى ${plan.levelNumber} من ${plan.levelCount}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const CircleAvatar(
+                radius: 22,
+                backgroundColor: K.navy,
+                child: Icon(
+                  Icons.person,
+                  color: Colors.white,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: K.text),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: K.navy,
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (email.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        email,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: K.muted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              statusChip(
+                statusText,
+                statusColor,
+                icon: type == 'pending'
+                    ? Icons.schedule_rounded
+                    : type == 'accepted'
+                    ? Icons.link_rounded
+                    : Icons.close_rounded,
+              ),
+            ],
+          ),
+
+          if (requestedAt != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              context.tr(
+                'Requested ${relativeTimeLabel(requestedAt)} ago',
+                'اتطلب من ${relativeTimeLabel(requestedAt)}',
+              ),
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: K.muted,
               ),
             ),
-          ]),
-        ],
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: onOpenPatients,
-          icon: const Icon(Icons.groups_rounded, size: 17),
-          label: Text(context.tr('Open My Patients', 'افتح قائمة المرضى')),
-          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
-        ),
-      ]),
-    );
-  }
-}
+          ],
 
-class _RejectedCard extends StatelessWidget {
-  const _RejectedCard({required this.request});
-
-  final ConnectionRequest request;
-
-  @override
-  Widget build(BuildContext context) {
-    final patient = context.watch<KhotwaStore>().patientById(request.patientId);
-    if (patient == null) return const SizedBox.shrink();
-
-    return kCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _PatientHeader(
-          patient: patient,
-          trailing: statusChip(
-            context.tr('Rejected', 'مرفوض'),
-            K.red,
-            icon: Icons.close_rounded,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          request.rejectionReason == null || request.rejectionReason!.isEmpty
-              ? context.tr('Rejected without a reason', 'اترفض من غير سبب')
-              : context.tr('Reason: ${request.rejectionReason}',
-                  'السبب: ${request.rejectionReason}'),
-          style: const TextStyle(fontSize: 12, color: K.muted, height: 1.45),
-        ),
-      ]),
-    );
-  }
-}
-
-class _PatientHeader extends StatelessWidget {
-  const _PatientHeader({required this.patient, required this.trailing});
-
-  final Patient patient;
-  final Widget trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      CircleAvatar(
-        radius: 22,
-        backgroundColor: K.navy,
-        child: Text(patient.initials,
-            style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-                fontSize: 14)),
-      ),
-      const SizedBox(width: 12),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-            context.tr(patient.nameEn, patient.nameAr),
-            style: const TextStyle(
-                fontWeight: FontWeight.w800, color: K.navy, fontSize: 15),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            context.tr(
-              '${patient.age} years • ${patient.gender == Gender.male ? 'Male' : 'Female'}',
-              '${patient.age} سنة • ${patient.gender == Gender.male ? 'ذكر' : 'أنثى'}',
+          if (type == 'accepted' && respondedAt != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              context.tr(
+                'Accepted ${relativeTimeLabel(respondedAt)} ago',
+                'اتقبل من ${relativeTimeLabel(respondedAt)}',
+              ),
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: K.muted,
+              ),
             ),
-            style: const TextStyle(fontSize: 11.5, color: K.muted),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            context.tr(patient.diagnosisEn, patient.diagnosisAr),
-            style: const TextStyle(fontSize: 12, color: K.text, height: 1.35),
-          ),
-        ]),
+          ],
+
+          if (type == 'rejected') ...[
+            const SizedBox(height: 10),
+            Text(
+              reason.isEmpty
+                  ? context.tr(
+                'Rejected without a reason.',
+                'اترفض من غير سبب.',
+              )
+                  : context.tr(
+                'Reason: $reason',
+                'السبب: $reason',
+              ),
+              style: const TextStyle(
+                fontSize: 12,
+                color: K.muted,
+                height: 1.45,
+              ),
+            ),
+          ],
+
+          if (type == 'pending') ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: onReject,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: K.red,
+                      side: BorderSide(
+                        color: K.red.withValues(alpha: 0.5),
+                      ),
+                      minimumSize: const Size(0, 44),
+                    ),
+                    child: Text(
+                      context.tr('Reject', 'رفض'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: onAccept,
+                    icon: const Icon(
+                      Icons.check_rounded,
+                      size: 18,
+                    ),
+                    label: Text(
+                      context.tr(
+                        'Accept & add patient',
+                        'اقبل وأضف المريض',
+                      ),
+                    ),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          if (type == 'accepted') ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: onOpenPatients,
+              icon: const Icon(
+                Icons.groups_rounded,
+                size: 17,
+              ),
+              label: Text(
+                context.tr(
+                  'Open My Patients',
+                  'افتح قائمة المرضى',
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+              ),
+            ),
+          ],
+        ],
       ),
-      const SizedBox(width: 8),
-      trailing,
-    ]);
+    );
   }
+}
+
+// ------------------------------------------------------------
+// Relative time
+
+String relativeTimeLabel(DateTime dateTime) {
+  final difference = DateTime.now().difference(dateTime);
+
+  if (difference.inSeconds < 60) {
+    return 'just now';
+  }
+
+  if (difference.inMinutes < 60) {
+    return '${difference.inMinutes} minutes';
+  }
+
+  if (difference.inHours < 24) {
+    return '${difference.inHours} hours';
+  }
+
+  if (difference.inDays < 30) {
+    return '${difference.inDays} days';
+  }
+
+  if (difference.inDays < 365) {
+    return '${(difference.inDays / 30).floor()} months';
+  }
+
+  return '${(difference.inDays / 365).floor()} years';
 }

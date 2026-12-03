@@ -1,10 +1,9 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 enum ConnectionStatus { pending, accepted, rejected }
 
 /// A patient's request to join a doctor's roster.
-///
-/// This is the handshake both experiences share: the patient creates it from
-/// the doctor-code screen, the doctor accepts or rejects it from Connection
-/// Requests, and the patient app derives its unlocked state from [status].
 class ConnectionRequest {
   ConnectionRequest({
     required this.id,
@@ -33,4 +32,41 @@ class ConnectionRequest {
   bool get isPending => status == ConnectionStatus.pending;
   bool get isAccepted => status == ConnectionStatus.accepted;
   bool get isRejected => status == ConnectionStatus.rejected;
+
+  // Convert ConnectionRequest object to Firestore data.
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'patientId': patientId,
+      'requestedAt': Timestamp.fromDate(requestedAt),
+      'status': status.name,
+      'noteEn': noteEn,
+      'noteAr': noteAr,
+      'rejectionReason': rejectionReason,
+      'respondedAt': respondedAt == null
+          ? null
+          : Timestamp.fromDate(respondedAt!),
+    };
+  }
+
+  // Create ConnectionRequest object from Firestore data.
+  factory ConnectionRequest.fromMap(Map<String, dynamic> map) {
+    return ConnectionRequest(
+      id: map['id'] as String,
+      patientId: map['patientId'] as String,
+      requestedAt: map['requestedAt'] is Timestamp
+          ? (map['requestedAt'] as Timestamp).toDate()
+          : DateTime.now(),
+      status: ConnectionStatus.values.firstWhere(
+            (value) => value.name == map['status'],
+        orElse: () => ConnectionStatus.pending,
+      ),
+      noteEn: map['noteEn'] as String? ?? '',
+      noteAr: map['noteAr'] as String? ?? '',
+      rejectionReason: map['rejectionReason'] as String?,
+      respondedAt: map['respondedAt'] == null
+          ? null
+          : (map['respondedAt'] as Timestamp).toDate(),
+    );
+  }
 }

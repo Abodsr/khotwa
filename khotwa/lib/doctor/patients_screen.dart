@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -14,25 +15,21 @@ enum PatientFilter { all, active, needsAttention, paused }
 
 extension PatientFilterLabel on PatientFilter {
   String labelEn(int count) => switch (this) {
-        PatientFilter.all => 'All ($count)',
-        PatientFilter.active => 'Active ($count)',
-        PatientFilter.needsAttention => 'Needs attention ($count)',
-        PatientFilter.paused => 'Paused plan ($count)',
-      };
+    PatientFilter.all => 'All ($count)',
+    PatientFilter.active => 'Active ($count)',
+    PatientFilter.needsAttention => 'Needs attention ($count)',
+    PatientFilter.paused => 'Paused plan ($count)',
+  };
 
   String labelAr(int count) => switch (this) {
-        PatientFilter.all => 'الكل ($count)',
-        PatientFilter.active => 'نشط ($count)',
-        PatientFilter.needsAttention => 'محتاج متابعة ($count)',
-        PatientFilter.paused => 'خطة متوقفة ($count)',
-      };
+    PatientFilter.all => 'الكل ($count)',
+    PatientFilter.active => 'نشط ($count)',
+    PatientFilter.needsAttention => 'محتاج متابعة ($count)',
+    PatientFilter.paused => 'خطة متوقفة ($count)',
+  };
 }
 
-/// Screen 4 — My Patients.
-///
-/// Search plus the four filters the brief asks for, and a card per patient that
-/// opens the detailed profile. Everything reads the shared store, so a plan
-/// paused on the profile shows as paused here straight away.
+/// Screen — My Patients.
 class PatientsScreen extends StatefulWidget {
   const PatientsScreen({super.key});
 
@@ -74,9 +71,10 @@ class _PatientsScreenState extends State<PatientsScreen> {
                         child: Text(
                           context.tr('My Patients', 'المرضى'),
                           style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800,
-                              color: K.navy),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: K.navy,
+                          ),
                         ),
                       ),
                       statusChip(
@@ -96,7 +94,10 @@ class _PatientsScreenState extends State<PatientsScreen> {
                       'كل اللي قبلوا كودك ${store.doctor.code}. اضغط على أي مريض تشوف خطته وسجل جلساته وتحليلاته.',
                     ),
                     style: const TextStyle(
-                        fontSize: 12.5, color: K.muted, height: 1.4),
+                      fontSize: 12.5,
+                      color: K.muted,
+                      height: 1.4,
+                    ),
                   ),
                   const SizedBox(height: 14),
                   _SearchField(
@@ -131,38 +132,30 @@ class _PatientsScreenState extends State<PatientsScreen> {
                 ],
               ),
             ),
+
+            // Patients list: one full-width card per row.
             Expanded(
               child: patients.isEmpty
                   ? _emptyState(context, store)
-                  : LayoutBuilder(builder: (context, constraints) {
-                      final twoColumns = constraints.maxWidth >= 980;
-                      final cardWidth = twoColumns
-                          ? (constraints.maxWidth -
-                                  horizontal * 2 -
-                                  12) /
-                              2
-                          : constraints.maxWidth - horizontal * 2;
-                      return ListView(
-                        padding:
-                            EdgeInsets.fromLTRB(horizontal, 0, horizontal, 28),
-                        children: [
-                          Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
-                            children: [
-                              for (final patient in patients)
-                                SizedBox(
-                                  width: cardWidth,
-                                  child: PatientCard(
-                                    patient: patient,
-                                    onOpen: () => _openProfile(patient),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      );
-                    }),
+                  : ListView.separated(
+                padding: EdgeInsets.fromLTRB(
+                  horizontal,
+                  0,
+                  horizontal,
+                  28,
+                ),
+                itemCount: patients.length,
+                separatorBuilder: (context, index) =>
+                const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  final patient = patients[index];
+
+                  return PatientCard(
+                    patient: patient,
+                    onOpen: () => _openProfile(patient),
+                  );
+                },
+              ),
             ),
           ],
         ),
@@ -171,41 +164,55 @@ class _PatientsScreenState extends State<PatientsScreen> {
   }
 
   void _openProfile(Patient patient) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => PatientProfileScreen(patientId: patient.id),
-    ));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PatientProfileScreen(patientId: patient.id),
+      ),
+    );
   }
 
   int _countFor(KhotwaStore store, PatientFilter filter) {
     final roster = store.connectedPatients;
+
     switch (filter) {
       case PatientFilter.all:
         return roster.length;
+
       case PatientFilter.active:
         return roster
             .where((p) => store.planFor(p.id)?.isActive ?? false)
             .length;
+
       case PatientFilter.needsAttention:
         return roster.where((p) => store.needsAttention(p.id)).length;
+
       case PatientFilter.paused:
-        return roster.where((p) => store.isPlanPaused(p.id)).length;
+        return roster
+            .where((p) => store.planFor(p.id)?.isPaused == true)
+            .length;
     }
   }
 
   List<Patient> _filtered(KhotwaStore store) {
     final query = _search.text.trim().toLowerCase();
+
     final result = store.connectedPatients.where((patient) {
       final plan = store.planFor(patient.id);
+
       switch (_filter) {
         case PatientFilter.all:
           break;
+
         case PatientFilter.active:
           if (plan?.isActive != true) return false;
+
         case PatientFilter.needsAttention:
           if (!store.needsAttention(patient.id)) return false;
+
         case PatientFilter.paused:
           if (plan?.isPaused != true) return false;
       }
+
       if (query.isEmpty) return true;
 
       final haystack = [
@@ -216,10 +223,12 @@ class _PatientsScreenState extends State<PatientsScreen> {
         plan?.titleEn ?? '',
         plan?.titleAr ?? '',
       ].join(' ').toLowerCase();
+
       return haystack.contains(query);
     }).toList();
 
     result.sort((a, b) => a.nameEn.compareTo(b.nameEn));
+
     return result;
   }
 
@@ -234,11 +243,14 @@ class _PatientsScreenState extends State<PatientsScreen> {
         ),
       );
     }
+
     if (_search.text.trim().isNotEmpty) {
       return EmptyState(
         icon: Icons.search_off_rounded,
-        title: context.tr('No patient matches that search',
-            'مفيش مريض مطابق للبحث ده'),
+        title: context.tr(
+          'No patient matches that search',
+          'مفيش مريض مطابق للبحث ده',
+        ),
         message: context.tr(
           'Try a name, a diagnosis or a plan title.',
           'جرّب اسم أو تشخيص أو اسم خطة.',
@@ -248,11 +260,14 @@ class _PatientsScreenState extends State<PatientsScreen> {
             _search.clear();
             setState(() {});
           },
-          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44),
+          ),
           child: Text(context.tr('Clear search', 'امسح البحث')),
         ),
       );
     }
+
     return EmptyState(
       icon: Icons.filter_alt_off_rounded,
       title: context.tr('Nothing in this filter', 'مفيش حاجة في الفلتر ده'),
@@ -262,7 +277,9 @@ class _PatientsScreenState extends State<PatientsScreen> {
       ),
       action: OutlinedButton(
         onPressed: () => setState(() => _filter = PatientFilter.all),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+        ),
         child: Text(context.tr('Show all patients', 'اعرض كل المرضى')),
       ),
     );
@@ -289,15 +306,23 @@ class _SearchField extends StatelessWidget {
       decoration: InputDecoration(
         isDense: true,
         hintText: context.tr(
-            'Search by name, diagnosis or plan', 'ابحث بالاسم أو التشخيص أو الخطة'),
-        prefixIcon: const Icon(Icons.search_rounded, color: K.muted),
+          'Search by name, diagnosis or plan',
+          'ابحث بالاسم أو التشخيص أو الخطة',
+        ),
+        prefixIcon: const Icon(
+          Icons.search_rounded,
+          color: K.muted,
+        ),
         suffixIcon: controller.text.isEmpty
             ? null
             : IconButton(
-                onPressed: onClear,
-                icon: const Icon(Icons.close_rounded, size: 18),
-                tooltip: context.tr('Clear', 'امسح'),
-              ),
+          onPressed: onClear,
+          icon: const Icon(
+            Icons.close_rounded,
+            size: 18,
+          ),
+          tooltip: context.tr('Clear', 'امسح'),
+        ),
         contentPadding: const EdgeInsets.symmetric(vertical: 14),
       ),
     );
@@ -324,11 +349,16 @@ class _FilterChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 9,
+          ),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: selected ? K.navy : K.navy.withValues(alpha: 0.12),
+              color: selected
+                  ? K.navy
+                  : K.navy.withValues(alpha: 0.12),
             ),
           ),
           child: Text(

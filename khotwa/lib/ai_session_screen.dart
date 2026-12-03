@@ -1,16 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
-
+import 'package:flutter/painting.dart' as painting;
 import 'package:camera/camera.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
-import 'core/khotwa_store.dart';
-import 'core/models/treatment_plan.dart';
 import 'main.dart';
 import 'mock_data.dart';
 import 'theme.dart';
@@ -46,7 +44,8 @@ class SkeletonPainter extends CustomPainter {
     final knee = hip + Offset(w * 0.28, 0);
     final th = t * math.pi / 2 * 0.92;
     final shankLen = h * 0.30;
-    final ankle = knee + Offset(math.sin(th) * shankLen, math.cos(th) * shankLen);
+    final ankle =
+        knee + Offset(math.sin(th) * shankLen, math.cos(th) * shankLen);
     final toe = ankle + Offset(w * 0.06, 0);
     final elbow = shoulder + Offset(w * 0.07, h * 0.13);
     final wrist = elbow + Offset(w * 0.08, h * 0.03);
@@ -125,16 +124,19 @@ class SkeletonPainter extends CustomPainter {
           ..strokeWidth = 3
           ..strokeCap = StrokeCap.round);
     final deg = (sweep * 180 / math.pi).round();
-    final tp = TextPainter(
+    final tp = painting.TextPainter(
       text: TextSpan(
-          text: '$deg°',
-          style: TextStyle(
-              color: dark ? Colors.white : K.navy,
-              fontWeight: FontWeight.w800,
-              fontSize: 14)),
+        text: '$deg°',
+        style: TextStyle(
+          color: dark ? Colors.white : K.navy,
+          fontWeight: FontWeight.w800,
+          fontSize: 14,
+        ),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, knee + Offset(-tp.width / 2 - r * 0.2, -r - tp.height - 4));
+    tp.paint(
+        canvas, knee + Offset(-tp.width / 2 - r * 0.2, -r - tp.height - 4));
   }
 
   @override
@@ -243,7 +245,7 @@ class RealPosePainter extends CustomPainter {
           pose.landmarks[PoseLandmarkType.leftKnee];
       if (knee != null && knee.likelihood >= 0.5 && kneeAngle != null) {
         final kneePt = _translatePoint(knee.x, knee.y, size);
-        final tp = TextPainter(
+        final tp = painting.TextPainter(
           text: TextSpan(
             text: '${kneeAngle!.round()}°',
             style: const TextStyle(
@@ -299,17 +301,12 @@ class AiSessionScreen extends StatefulWidget {
   State<AiSessionScreen> createState() => _AiSessionScreenState();
 }
 
-class _AiSessionScreenState extends State<AiSessionScreen>
-    with SingleTickerProviderStateMixin {
+class _AiSessionScreenState extends State<AiSessionScreen> {
   CameraController? _cameraController;
-  PoseDetector? _poseDetector;
+  late final PoseDetector _poseDetector;
   bool _isCameraInitialized = false;
-  bool _cameraUnavailable = false;
   bool _isProcessingFrame = false;
-  bool _finishedSession = false;
   int _cameraIndex = 0;
-
-  late final AnimationController _demoAnim;
 
   List<Pose> _poses = [];
   Size? _imageSize;
@@ -328,113 +325,53 @@ class _AiSessionScreenState extends State<AiSessionScreen>
 
   Exercise get ex => widget.exercise;
 
-  bool get _supportsLiveCamera =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
-
   @override
   void initState() {
     super.initState();
-    _demoAnim = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
+    _poseDetector = PoseDetector(
+      options: PoseDetectorOptions(mode: PoseDetectionMode.stream),
     );
-    if (_supportsLiveCamera) {
-      try {
-        _poseDetector = PoseDetector(
-          options: PoseDetectorOptions(mode: PoseDetectionMode.stream),
-        );
-      } catch (e) {
-        debugPrint('PoseDetector init error: $e');
-      }
-    }
     _initCamera();
   }
 
-  void _enterDemoCameraFallback() {
-    if (!mounted || _finishedSession) return;
-    setState(() {
-      _cameraUnavailable = true;
-      _isCameraInitialized = false;
-      _coach = Coach.gray;
-    });
-    if (!_paused && !_demoAnim.isAnimating) {
-      _demoAnim.repeat(reverse: true);
-    }
-  }
-
   Future<void> _initCamera() async {
-    if (!_supportsLiveCamera) {
-      _enterDemoCameraFallback();
+    final status = await Permission.camera.request();
+    if (status != PermissionStatus.granted || cameras.isEmpty) {
+      _setCoach(Coach.gray);
       return;
     }
 
-    try {
-      final status = await Permission.camera.request();
-      if (!mounted || _finishedSession) return;
-      if (status != PermissionStatus.granted) {
-        _enterDemoCameraFallback();
-        return;
-      }
+    final frontIdx =
+        cameras.indexWhere((c) => c.lensDirection == CameraLensDirection.front);
+    _cameraIndex = frontIdx != -1 ? frontIdx : 0;
 
-      if (cameras.isEmpty) {
-        cameras = await availableCameras();
-      }
-      if (!mounted || _finishedSession || cameras.isEmpty) {
-        _enterDemoCameraFallback();
-        return;
-      }
-
-      final frontIdx = cameras.indexWhere(
-          (c) => c.lensDirection == CameraLensDirection.front);
-      _cameraIndex = frontIdx != -1 ? frontIdx : 0;
-
-      await _startCameraStream(cameras[_cameraIndex]);
-    } catch (e) {
-      debugPrint('Camera init error: $e');
-      _enterDemoCameraFallback();
-    }
+    await _startCameraStream(cameras[_cameraIndex]);
   }
 
   Future<void> _startCameraStream(CameraDescription camera) async {
-    final old = _cameraController;
-    _cameraController = null;
-    if (old != null) {
-      try {
-        if (old.value.isStreamingImages) {
-          await old.stopImageStream();
-        }
-      } catch (_) {}
-      await old.dispose();
-    }
+    await _cameraController?.dispose();
 
-    final controller = CameraController(
+    _cameraController = CameraController(
       camera,
       ResolutionPreset.medium,
       enableAudio: false,
-      imageFormatGroup: defaultTargetPlatform == TargetPlatform.android
+      imageFormatGroup: Platform.isAndroid
           ? ImageFormatGroup.nv21
           : ImageFormatGroup.bgra8888,
     );
-    _cameraController = controller;
 
     try {
-      await controller.initialize();
-      if (!mounted || _finishedSession) return;
+      await _cameraController!.initialize();
+      if (!mounted) return;
 
-      setState(() {
-        _cameraUnavailable = false;
-        _isCameraInitialized = true;
-      });
+      setState(() => _isCameraInitialized = true);
 
-      await controller.startImageStream((CameraImage image) {
-        if (_paused || _isProcessingFrame || _finishedSession) return;
+      await _cameraController!.startImageStream((CameraImage image) {
+        if (_paused || _isProcessingFrame) return;
         _processCameraImage(image, camera);
       });
     } catch (e) {
       debugPrint('Camera error: $e');
-      _enterDemoCameraFallback();
     }
   }
 
@@ -447,17 +384,15 @@ class _AiSessionScreenState extends State<AiSessionScreen>
 
   Future<void> _processCameraImage(
       CameraImage image, CameraDescription camera) async {
-    if (_poseDetector == null || _finishedSession) return;
     _isProcessingFrame = true;
     try {
       final inputImage = _inputImageFromCameraImage(image, camera);
       if (inputImage == null) return;
 
-      final poses = await _poseDetector!.processImage(inputImage);
-      if (!mounted || _finishedSession) return;
+      final poses = await _poseDetector.processImage(inputImage);
+      if (!mounted) return;
 
       _analyzePose(poses);
-      if (!mounted || _finishedSession) return;
 
       setState(() {
         _poses = poses;
@@ -540,9 +475,9 @@ class _AiSessionScreenState extends State<AiSessionScreen>
       CameraImage image, CameraDescription camera) {
     final sensorOrientation = camera.sensorOrientation;
     InputImageRotation? rotation;
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (Platform.isIOS) {
       rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
+    } else if (Platform.isAndroid) {
       const orientations = {
         DeviceOrientation.portraitUp: 0,
         DeviceOrientation.landscapeLeft: 90,
@@ -559,7 +494,7 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     _imageRotation = rotation;
 
     final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null || image.planes.isEmpty) return null;
+    if (format == null) return null;
 
     final plane = image.planes.first;
     return InputImage.fromBytes(
@@ -573,39 +508,26 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     );
   }
 
-  Future<void> _stopCameraSafely() async {
-    final controller = _cameraController;
-    if (controller == null) return;
-    try {
-      if (controller.value.isStreamingImages) {
-        await controller.stopImageStream();
-      }
-    } catch (_) {}
-  }
-
   @override
   void dispose() {
-    _finishedSession = true;
     _timer?.cancel();
-    _demoAnim.dispose();
     _cameraController?.dispose();
-    _poseDetector?.close();
+    _poseDetector.close();
     super.dispose();
   }
 
   void _setCoach(Coach c) {
     _timer?.cancel();
-    if (!mounted || _finishedSession) return;
     setState(() => _coach = c);
     if (c != Coach.green && c != Coach.gray) {
       _timer = Timer(const Duration(milliseconds: 3200), () {
-        if (mounted && !_finishedSession) setState(() => _coach = Coach.green);
+        if (mounted) setState(() => _coach = Coach.green);
       });
     }
   }
 
   void _addRep() {
-    if (_paused || _finishedSession) return;
+    if (_paused) return;
     setState(() {
       _reps++;
       _coach = Coach.green;
@@ -615,55 +537,32 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   }
 
   void _warn() {
-    if (_paused || _finishedSession) return;
+    if (_paused) return;
     _warnCycle++;
     _flagged++;
     _setCoach(_warnCycle.isOdd ? Coach.amber : Coach.red);
   }
 
   void _lowConfidence() {
-    if (_paused || _finishedSession) return;
+    if (_paused) return;
     _setCoach(Coach.gray);
   }
 
   void _togglePause() {
     setState(() => _paused = !_paused);
-    if (_cameraUnavailable) {
-      if (_paused) {
-        _demoAnim.stop();
-      } else if (!_demoAnim.isAnimating) {
-        _demoAnim.repeat(reverse: true);
-      }
-    }
   }
 
   void _finish() {
-    if (_finishedSession) return;
-    _finishedSession = true;
-    _timer?.cancel();
-    _demoAnim.stop();
-    _stopCameraSafely();
-    final store = context.read<KhotwaStore>();
-    final levelBefore = store.currentPatientPlan?.levelNumber;
+    _cameraController?.stopImageStream();
     final s = context.read<AppState>();
     final correct = _reps;
-    final wasNew = s.completeExercise(
-      ex,
-      correctReps: correct,
-      incorrectReps: _flagged,
-    );
-    final planAfter = store.currentPatientPlan;
-    final levelCompleted = planAfter != null &&
-        (planAfter.status == PlanStatus.completed ||
-            planAfter.awaitingLevelApproval ||
-            (levelBefore != null && planAfter.levelNumber > levelBefore));
+    final wasNew = s.completeExercise(ex);
     Navigator.of(context).pushReplacement(MaterialPageRoute(
       builder: (_) => ExerciseCompletedScreen(
         exercise: ex,
         correct: correct,
         incorrect: _flagged,
         pointsAwarded: wasNew,
-        completedLevelNumber: levelCompleted ? levelBefore : null,
       ),
     ));
   }
@@ -671,13 +570,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   Future<void> _pain() async {
     _timer?.cancel();
     setState(() => _paused = true);
-    _demoAnim.stop();
-    await _stopCameraSafely();
-    if (!mounted) return;
-    final store = context.read<KhotwaStore>();
-    final doctor = store.doctor;
     final s = context.read<AppState>();
-    s.reportPain(correctReps: _reps, incorrectReps: _flagged);
+    s.reportPain();
     await showDialog(
       context: context,
       barrierDismissible: false,
@@ -688,8 +582,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
             style: const TextStyle(color: K.red, fontWeight: FontWeight.w800)),
         content: Text(
           s.tr(
-              'Stop immediately. Do not push through pain. ${doctor.fullNameEn} has been notified.',
-              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ ${doctor.fullNameAr}.'),
+              'Stop immediately. Do not push through pain. Dr. Tarek has been notified.',
+              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ د. طارق.'),
           textAlign: TextAlign.center,
         ),
         actions: [
@@ -748,8 +642,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
         return s.tr('Slow down — control the lowering phase.',
             'أبطئ — تحكم في مرحلة النزول.');
       case Coach.red:
-        return s.tr('Knee alignment drifting inward.',
-            'محاذاة الركبة بتميل للداخل.');
+        return s.tr(
+            'Knee alignment drifting inward.', 'محاذاة الركبة بتميل للداخل.');
       case Coach.gray:
         return s.tr('Body not fully visible — step slightly back.',
             'الجسم غير واضح بالكامل — ارجع خطوة للخلف.');
@@ -786,15 +680,20 @@ class _AiSessionScreenState extends State<AiSessionScreen>
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Row(children: [
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.tr(ex.nameEn, ex.nameAr),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800)),
-                  Text(s.tr('Set 1 of ${ex.sets}', 'المجموعة 1 من ${ex.sets}'),
-                      style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                ]),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.tr(ex.nameEn, ex.nameAr),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800)),
+                      Text(
+                          s.tr('Set 1 of ${ex.sets}',
+                              'المجموعة 1 من ${ex.sets}'),
+                          style: const TextStyle(
+                              color: Colors.white60, fontSize: 12)),
+                    ]),
               ),
               if (cameras.length > 1) ...[
                 IconButton.filledTonal(
@@ -848,7 +747,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
               margin: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: _coachColor.withValues(alpha: 0.6), width: 2),
+                border: Border.all(
+                    color: _coachColor.withValues(alpha: 0.6), width: 2),
                 color: const Color(0xFF0E1628),
               ),
               child: ClipRRect(
@@ -858,35 +758,20 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                   children: [
                     if (_isCameraInitialized && _cameraController != null)
                       CameraPreview(_cameraController!)
-                    else if (_cameraUnavailable)
-                      AnimatedBuilder(
-                        animation: _demoAnim,
-                        builder: (_, __) => CustomPaint(
-                          painter: SkeletonPainter(
-                            t: Curves.easeInOut.transform(_demoAnim.value),
-                            color: skelColor,
-                            dark: true,
-                          ),
-                        ),
-                      )
                     else
                       const Center(child: CircularProgressIndicator()),
-
-                    if (_isCameraInitialized &&
-                        _cameraController != null &&
-                        _imageSize != null)
+                    if (_isCameraInitialized && _imageSize != null)
                       CustomPaint(
                         painter: RealPosePainter(
                           poses: _poses,
                           imageSize: _imageSize!,
                           rotation: _imageRotation,
                           cameraLensDirection:
-                              _cameraController!.description.lensDirection,
+                              cameras[_cameraIndex].lensDirection,
                           color: skelColor,
                           kneeAngle: _currentKneeAngle,
                         ),
                       ),
-
                     Positioned(
                       top: 10,
                       left: 10,
@@ -898,19 +783,10 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Row(children: [
-                          Icon(
-                              _cameraUnavailable
-                                  ? Icons.smart_display_rounded
-                                  : Icons.fiber_manual_record,
-                              color: _cameraUnavailable ? K.amber : K.red,
-                              size: 12),
+                          const Icon(Icons.fiber_manual_record,
+                              color: K.red, size: 12),
                           const SizedBox(width: 4),
-                          Text(
-                              _paused
-                                  ? s.tr('PAUSED', 'متوقف')
-                                  : (_cameraUnavailable
-                                      ? s.tr('DEMO', 'تجريبي')
-                                      : 'LIVE'),
+                          Text(_paused ? s.tr('PAUSED', 'متوقف') : 'LIVE',
                               style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11,
@@ -922,7 +798,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                       top: 8,
                       right: 10,
                       child: statusChip(
-                          s.tr('AI confidence $confPct%', 'ثقة الذكاء $confPct%'),
+                          s.tr('AI confidence $confPct%',
+                              'ثقة الذكاء $confPct%'),
                           confPct < 55 ? Colors.grey : K.green,
                           icon: Icons.memory),
                     ),
@@ -939,12 +816,10 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                 width: 84,
                 height: 84,
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween(
-                    begin: 0,
-                    end: ex.reps > 0 ? (_reps / ex.reps).clamp(0.0, 1.0) : 0.0,
-                  ),
+                  tween: Tween(begin: 0, end: _reps / ex.reps),
                   duration: const Duration(milliseconds: 400),
-                  builder: (_, v, __) => Stack(alignment: Alignment.center, children: [
+                  builder: (_, v, __) =>
+                      Stack(alignment: Alignment.center, children: [
                     SizedBox.expand(
                       child: CircularProgressIndicator(
                         value: v,
@@ -955,35 +830,27 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                     ),
                     Text('${(v * 100).round()}%',
                         style: const TextStyle(
-                            color: Colors.white70, fontWeight: FontWeight.w700)),
+                            color: Colors.white70,
+                            fontWeight: FontWeight.w700)),
                   ]),
                 ),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(s.tr('REPS', 'التكرارات'),
-                        style: const TextStyle(
-                            color: Colors.white54, fontSize: 12)),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(
-                          '${_reps.toString().padLeft(2, '0')} / ${ex.reps}',
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 40,
-                              fontWeight: FontWeight.w800)),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 18),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(s.tr('REPS', 'التكرارات'),
+                    style:
+                        const TextStyle(color: Colors.white54, fontSize: 12)),
+                Text('${_reps.toString().padLeft(2, '0')} / ${ex.reps}',
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 40,
+                        fontWeight: FontWeight.w800)),
+              ]),
+              const Spacer(),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Text(s.tr('Flagged', 'ملاحظات'),
-                    style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    style:
+                        const TextStyle(color: Colors.white54, fontSize: 12)),
                 Text('$_flagged',
                     style: const TextStyle(
                         color: K.amber,
@@ -1006,9 +873,11 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                       color: Colors.white38, fontSize: 10, letterSpacing: 1.2)),
               const SizedBox(height: 6),
               Row(children: [
-                _demoBtn(s.tr('+1 Correct Rep', '+1 تكرار صحيح'), K.green, _addRep),
+                _demoBtn(
+                    s.tr('+1 Correct Rep', '+1 تكرار صحيح'), K.green, _addRep),
                 const SizedBox(width: 6),
-                _demoBtn(s.tr('Trigger Form Warning', 'تحذير الأداء'), K.amber, _warn),
+                _demoBtn(s.tr('Trigger Form Warning', 'تحذير الأداء'), K.amber,
+                    _warn),
                 const SizedBox(width: 6),
                 _demoBtn(s.tr('Low Confidence State', 'ثقة منخفضة'),
                     Colors.grey, _lowConfidence),
@@ -1018,10 +887,12 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                 width: double.infinity,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                      backgroundColor: K.red, minimumSize: const Size.fromHeight(46)),
+                      backgroundColor: K.red,
+                      minimumSize: const Size.fromHeight(46)),
                   onPressed: _pain,
                   icon: const Icon(Icons.report_problem_rounded),
-                  label: Text(s.tr('Report Pain / Discomfort', 'الإبلاغ عن ألم / انزعاج')),
+                  label: Text(s.tr(
+                      'Report Pain / Discomfort', 'الإبلاغ عن ألم / انزعاج')),
                 ),
               ),
             ]),
@@ -1040,7 +911,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
           minimumSize: const Size(0, 44),
           padding: const EdgeInsets.symmetric(horizontal: 4),
           side: BorderSide(color: c),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
         ),
         child: Text(label, textAlign: TextAlign.center),
@@ -1054,28 +926,21 @@ class ExerciseCompletedScreen extends StatelessWidget {
   final Exercise exercise;
   final int correct, incorrect;
   final bool pointsAwarded;
-  final int? completedLevelNumber;
   const ExerciseCompletedScreen({
     super.key,
     required this.exercise,
     required this.correct,
     required this.incorrect,
     required this.pointsAwarded,
-    this.completedLevelNumber,
   });
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final plan = context.watch<KhotwaStore>().currentPatientPlan;
     final next = s.nextExercise;
-    final levelFinished = completedLevelNumber != null ||
-        next == null ||
-        (plan?.awaitingLevelApproval ?? false) ||
-        plan?.status == PlanStatus.completed;
+    final allDone = next == null;
     final total = correct + incorrect;
     final acc = total == 0 ? 100 : (correct * 100 / total).round();
-    final levelLabel = completedLevelNumber ?? plan?.levelNumber ?? 2;
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1091,8 +956,10 @@ class ExerciseCompletedScreen extends StatelessWidget {
                 width: 120,
                 height: 120,
                 decoration: BoxDecoration(
-                    color: K.green.withValues(alpha: 0.12), shape: BoxShape.circle),
-                child: const Icon(Icons.check_rounded, color: K.green, size: 72),
+                    color: K.green.withValues(alpha: 0.12),
+                    shape: BoxShape.circle),
+                child:
+                    const Icon(Icons.check_rounded, color: K.green, size: 72),
               ),
             ),
             const SizedBox(height: 20),
@@ -1106,16 +973,19 @@ class ExerciseCompletedScreen extends StatelessWidget {
             Row(children: [
               _box(s.tr('Correct reps', 'تكرارات صحيحة'), '$correct', K.green),
               const SizedBox(width: 12),
-              _box(s.tr('Incorrect reps', 'تكرارات خاطئة'), '$incorrect', K.red),
+              _box(
+                  s.tr('Incorrect reps', 'تكرارات خاطئة'), '$incorrect', K.red),
             ]),
             const SizedBox(height: 12),
             Text(s.tr('Accuracy $acc%', 'الدقة $acc%'),
-                style: const TextStyle(fontWeight: FontWeight.w700, color: K.navy)),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, color: K.navy)),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               decoration: BoxDecoration(
-                  color: pointsAwarded ? K.amber.withValues(alpha: 0.12) : K.tint,
+                  color:
+                      pointsAwarded ? K.amber.withValues(alpha: 0.12) : K.tint,
                   borderRadius: BorderRadius.circular(30)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.stars_rounded,
@@ -1135,21 +1005,16 @@ class ExerciseCompletedScreen extends StatelessWidget {
             const Spacer(),
             FilledButton(
               onPressed: () {
-                if (levelFinished) {
+                if (allDone) {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
-                      builder: (_) => Level2CompletedScreen(
-                            completedLevelNumber: levelLabel,
-                          )));
+                      builder: (_) => const Level2CompletedScreen()));
                 } else {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
                       builder: (_) => AiSessionScreen(exercise: next)));
                 }
               },
-              child: Text(levelFinished
-                  ? (plan?.status == PlanStatus.completed
-                      ? s.tr('Finish Plan', 'إنهاء الخطة')
-                      : s.tr('Finish Level $levelLabel',
-                          'إنهاء المستوى $levelLabel'))
+              child: Text(allDone
+                  ? s.tr('Finish Level 2', 'إنهاء المستوى 2')
                   : s.tr('Next Exercise', 'التمرين التالي')),
             ),
             const SizedBox(height: 8),
@@ -1178,22 +1043,13 @@ class ExerciseCompletedScreen extends StatelessWidget {
       );
 }
 
-// ------------------------------------------------- Level completed page
+// ------------------------------------------------- Level 2 completed page
 class Level2CompletedScreen extends StatelessWidget {
-  final int? completedLevelNumber;
-  const Level2CompletedScreen({super.key, this.completedLevelNumber});
+  const Level2CompletedScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final store = context.watch<KhotwaStore>();
-    final plan = store.currentPatientPlan;
-    final doctor = store.doctor;
-    final isPlanDone = plan?.status == PlanStatus.completed;
-    final awaiting = plan?.awaitingLevelApproval ?? true;
-    final levelNum = completedLevelNumber ?? plan?.levelNumber ?? 2;
-    final nextNum = plan != null && !awaiting ? plan.levelNumber : levelNum + 1;
-
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1202,45 +1058,19 @@ class Level2CompletedScreen extends StatelessWidget {
             const Spacer(),
             const Icon(Icons.emoji_events_rounded, color: K.amber, size: 110),
             const SizedBox(height: 16),
-            Text(
-                isPlanDone
-                    ? s.tr('Treatment Plan Completed!', 'تم إكمال خطة العلاج!')
-                    : s.tr('Level $levelNum Completed!',
-                        'تم إكمال المستوى $levelNum!'),
-                textAlign: TextAlign.center,
+            Text(s.tr('Level 2 Completed!', 'تم إكمال المستوى 2!'),
                 style: const TextStyle(
                     fontSize: 28, fontWeight: FontWeight.w800, color: K.navy)),
             const SizedBox(height: 14),
-            if (isPlanDone)
-              statusChip(
-                s.tr('All levels completed', 'كل المستويات اكتملت'),
-                K.green,
-                icon: Icons.verified,
-              )
-            else if (awaiting)
-              statusChip(
-                  s.tr('Submitted for ${doctor.fullNameEn}\'s Approval',
-                      'تم الإرسال لموافقة ${doctor.fullNameAr}'),
-                  K.amber,
-                  icon: Icons.schedule)
-            else
-              statusChip(
-                  s.tr('Level $nextNum Unlocked', 'المستوى $nextNum اتفتح'),
-                  K.green,
-                  icon: Icons.lock_open_rounded),
+            statusChip(
+                s.tr('Submitted for Dr. Tarek\'s Approval',
+                    'تم الإرسال لموافقة د. طارق'),
+                K.amber,
+                icon: Icons.schedule),
             const SizedBox(height: 18),
             Text(
-              isPlanDone
-                  ? s.tr(
-                      'Amazing work! You completed your rehabilitation plan with ${doctor.fullNameEn}.',
-                      'مجهود رائع! خلّصت خطة التأهيل بتاعتك مع ${doctor.fullNameAr}.')
-                  : awaiting
-                      ? s.tr(
-                          'Level $nextNum will unlock once your doctor reviews your results.',
-                          'المستوى $nextNum هيتفتح بعد ما دكتورك يراجع نتايجك.')
-                      : s.tr(
-                          'Level $nextNum is ready in My Plan whenever you want to start.',
-                          'المستوى $nextNum جاهز في خطتي في أي وقت تحب تبدأ فيه.'),
+              s.tr('Level 3 will unlock once your doctor reviews your results.',
+                  'المستوى 3 هيتفتح بعد ما دكتورك يراجع نتايجك.'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: K.muted, height: 1.5),
             ),
@@ -1249,7 +1079,9 @@ class Level2CompletedScreen extends StatelessWidget {
               child: Row(children: [
                 const Icon(Icons.stars_rounded, color: K.amber),
                 const SizedBox(width: 10),
-                Text(s.tr('Total points: ${s.points}', 'مجموع النقاط: ${s.points}'),
+                Text(
+                    s.tr('Total points: ${s.points}',
+                        'مجموع النقاط: ${s.points}'),
                     style: const TextStyle(fontWeight: FontWeight.w800)),
               ]),
             ),

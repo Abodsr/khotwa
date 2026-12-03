@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "14089605672",
+    "project_id": "khotwa-d47a6",
+    "storage_bucket": "khotwa-d47a6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:14089605672:android:cfdb49a1900efe5cde1b1d",
+        "android_client_info": {
+          "package_name": "com.khotwa.khotwa"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAYSgmJnFbt463sXHIog2YDwDAlNgYHOYk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

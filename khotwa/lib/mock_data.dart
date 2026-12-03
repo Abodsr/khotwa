@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import 'core/khotwa_store.dart';
@@ -14,6 +15,7 @@ class Exercise {
   final String id, nameEn, nameAr, focusEn, focusAr;
   final int sets, reps, points;
   final List<String> stepsEn, stepsAr;
+
   const Exercise({
     required this.id,
     required this.nameEn,
@@ -45,8 +47,8 @@ class MockData {
     ['Ankle Pumps', 'تحريك الكاحل', '3 x 15'],
   ];
 
-  /// The three exercises of the patient's active level. Ids match the exercise
-  /// library so the shared store can tick the same exercise off for the doctor.
+  // The three exercises of the patient's demo active level.
+  // IDs match the exercise library.
   static const exercises = <Exercise>[
     Exercise(
       id: 'ske',
@@ -64,10 +66,10 @@ class MockData {
         'Lower slowly over 3 seconds. Do not drop the leg.',
       ],
       stepsAr: [
-        'اقعد مفرود الضهر على كرسي ثابت.',
-        'افرد الركبة ببطء لحد ما رجلك تبقى مستقيمة.',
-        'ثبّت ثانيتين وشدّ عضلة الفخذ.',
-        'انزل ببطء في 3 ثواني من غير ما ترمي رجلك.',
+        'اقعد مفرود الظهر على كرسي ثابت.',
+        'افرد الركبة ببطء حتى تصبح رجلك مستقيمة.',
+        'اثبت لمدة ثانيتين واضغط على عضلة الفخذ.',
+        'انزل ببطء خلال 3 ثوانٍ من غير ما ترمي رجلك.',
       ],
     ),
     Exercise(
@@ -86,16 +88,16 @@ class MockData {
         'Lower slowly and keep your lower back flat.',
       ],
       stepsAr: [
-        'استلقِ على ضهرك، ركبة مثنية والرجل التانية مستقيمة.',
-        'شدّ عضلة فخذ الرجل المستقيمة.',
+        'استلقِ على ظهرك، ركبة مثنية والرجل الثانية مستقيمة.',
+        'شد عضلة فخذ الرجل المستقيمة.',
         'ارفعها لحد ارتفاع الركبة المثنية.',
-        'انزل ببطء وخلي أسفل ضهرك ملزوق في الأرض.',
+        'انزل ببطء وخلي أسفل ظهرك ملامس للأرض.',
       ],
     ),
     Exercise(
       id: 'ws',
       nameEn: 'Wall Sits',
-      nameAr: 'الجلوس على الحيطة',
+      nameAr: 'الجلوس على الحائط',
       focusEn: 'Knee stability and endurance',
       focusAr: 'ثبات الركبة والتحمل',
       sets: 3,
@@ -108,27 +110,38 @@ class MockData {
         'Hold, then slide back up slowly.',
       ],
       stepsAr: [
-        'قف وضهرك على الحيطة والقدمين بعرض الكتفين.',
-        'انزل لحد ما الركبتين توصل حوالي 45 درجة.',
-        'خلي الركبتين فوق الكاحلين مش قدام الأصابع.',
-        'ثبّت، وبعدين اطلع ببطء.',
+        'قف وظهرك على الحائط والقدمين بعرض الكتفين.',
+        'انزل حتى تصل الركبتان إلى زاوية 45 درجة تقريبًا.',
+        'خلي الركبتين فوق الكاحلين مش متجاوزين أصابع القدم.',
+        'اثبت ثم اطلع ببطء.',
       ],
     ),
   ];
 
-  static const weeklyActivity = [12.0, 18.0, 15.0, 22.0, 20.0, 10.0, 15.0];
-  static const weeklyAccuracy = [72.0, 78.0, 81.0, 79.0, 86.0, 90.0, 92.0];
-  static const daysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  static const daysAr = ['إثن', 'ثلا', 'أربع', 'خمي', 'جمع', 'سبت', 'أحد'];
+  static const weeklyActivity = [
+    12.0, 18.0, 15.0, 22.0, 20.0, 10.0, 15.0
+  ];
+
+  static const weeklyAccuracy = [
+    72.0, 78.0, 81.0, 79.0, 86.0, 90.0, 92.0
+  ];
+
+  static const daysEn = [
+    'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'
+  ];
+
+  static const daysAr = [
+    'الإثنين',
+    'الثلاثاء',
+    'الأربعاء',
+    'الخميس',
+    'الجمعة',
+    'السبت',
+    'الأحد',
+  ];
 }
 
-/// UI state for the patient experience, plus a thin façade over the shared
-/// [KhotwaStore].
-///
-/// The patient prototype screens were written against this class, so it keeps
-/// their names (`points`, `done`, `progress`, `notifications`, …) while the
-/// real data now lives in the one store the doctor side also reads. Every store
-/// change is forwarded, so a doctor action rebuilds the patient widgets.
+// UI state for the patient experience, plus a thin facade over KhotwaStore.
 class AppState extends ChangeNotifier {
   AppState({required this.store}) {
     store.addListener(_syncFromStore);
@@ -152,7 +165,7 @@ class AppState extends ChangeNotifier {
 
   String tr(String en, String ar) => isAr ? ar : en;
 
-  // ------------------------------------------------- patient data (shared)
+  // Patient data (shared)
 
   Patient get patient => store.currentPatient;
 
@@ -172,7 +185,7 @@ class AppState extends ChangeNotifier {
 
   bool get connectionRequested =>
       store.currentConnectionStatus != null &&
-      store.currentConnectionStatus != ConnectionStatus.rejected;
+          store.currentConnectionStatus != ConnectionStatus.rejected;
 
   List<AppNotification> get notifications => store.patientNotifications;
 
@@ -182,8 +195,10 @@ class AppState extends ChangeNotifier {
     for (final e in MockData.exercises) {
       if (e.id == item.libraryId) return e;
     }
+
     final lib = store.libraryExercise(item.libraryId);
     if (lib == null) return null;
+
     return Exercise(
       id: lib.id,
       nameEn: lib.nameEn,
@@ -198,20 +213,24 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  // Only exercises assigned in the patient's active plan are displayed.
+  // The default exercise library remains available separately.
   List<Exercise> get activeExercises {
     final plan = store.currentPatientPlan;
-    if (plan == null) return MockData.exercises;
+    if (plan == null) return [];
+
     final list = <Exercise>[];
     for (final item in plan.activeLevel.exercises) {
       final ex = exerciseForPlanItem(item);
       if (ex != null) list.add(ex);
     }
-    return list.isEmpty ? MockData.exercises : list;
+    return list;
   }
 
   int get activeDoneCount {
     final plan = store.currentPatientPlan;
-    if (plan == null) return doneCount;
+    if (plan == null) return 0;
+
     return plan.activeLevel.exercises
         .where((e) => plan.completedExerciseIds.contains(e.id))
         .length;
@@ -219,23 +238,19 @@ class AppState extends ChangeNotifier {
 
   int get activeTotalCount {
     final plan = store.currentPatientPlan;
-    if (plan == null) return MockData.exercises.length;
+    if (plan == null) return 0;
+
     return plan.activeLevel.exercises.length;
   }
 
   Exercise? get nextExercise {
     final plan = store.currentPatientPlan;
-    if (plan != null) {
-      for (final item in plan.activeLevel.exercises) {
-        if (!plan.completedExerciseIds.contains(item.id)) {
-          final ex = exerciseForPlanItem(item);
-          if (ex != null) return ex;
-        }
+    if (plan == null) return null;
+
+    for (final item in plan.activeLevel.exercises) {
+      if (!plan.completedExerciseIds.contains(item.id)) {
+        return exerciseForPlanItem(item);
       }
-      return null;
-    }
-    for (final e in MockData.exercises) {
-      if (!done.contains(e.id)) return e;
     }
     return null;
   }
@@ -260,7 +275,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sends the connection request to the doctor whose code the patient typed.
+  // Sends the connection request to the doctor whose code the patient typed.
   Future<ConnectionRequestResult> requestConnection({
     String? code,
     String? note,
@@ -269,15 +284,18 @@ class AppState extends ChangeNotifier {
       code: code ?? store.doctor.code,
       note: note,
     );
+
     if (result == ConnectionRequestResult.sent ||
         result == ConnectionRequestResult.alreadyPending) {
       stage = AppStage.pending;
     }
+
     notifyListeners();
     return result;
   }
 
-  void markRead(AppNotification n) => store.markPatientNotificationRead(n.id);
+  void markRead(AppNotification n) =>
+      store.markPatientNotificationRead(n.id);
 
   void markAllRead() => store.markAllPatientNotificationsRead();
 
@@ -291,23 +309,26 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Returns true when this exercise was newly completed (points awarded).
+  // Returns true when this exercise was newly completed (points awarded).
   bool completeExercise(
-    Exercise e, {
-    int? correctReps,
-    int? incorrectReps,
-  }) {
+      Exercise e, {
+        int? correctReps,
+        int? incorrectReps,
+      }) {
     final wasDone = store.isExerciseDone(e.id);
+
     store.completeExercise(
       libraryId: e.id,
       points: e.points,
       correctReps: correctReps,
       incorrectReps: incorrectReps,
     );
+
     return !wasDone;
   }
 
-  void reportPain({int? correctReps, int? incorrectReps}) => store.reportPain(
+  void reportPain({int? correctReps, int? incorrectReps}) =>
+      store.reportPain(
         correctReps: correctReps,
         incorrectReps: incorrectReps,
       );
