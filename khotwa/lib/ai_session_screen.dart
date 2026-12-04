@@ -1370,7 +1370,7 @@ class ExerciseCompletedScreen extends StatelessWidget {
             const Spacer(),
             FilledButton(
               onPressed: () {
-                if (allDone || next == null) {
+                if (allDone || next == Null) {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
                       builder: (_) => const Level2CompletedScreen()));
                 } else {
