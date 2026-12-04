@@ -12,3 +12,13 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+# Flutter generated files
+.flutter-plugins
+
+# Android local configuration
+/android/local.properties
+
+# Signing keys and credentials
+*.jks
+*.keystore
+key.properties

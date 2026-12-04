@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
-
+import 'package:flutter/painting.dart' as painting;
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -47,7 +48,8 @@ class SkeletonPainter extends CustomPainter {
     final knee = hip + Offset(w * 0.28, 0);
     final th = t * math.pi / 2 * 0.92;
     final shankLen = h * 0.30;
-    final ankle = knee + Offset(math.sin(th) * shankLen, math.cos(th) * shankLen);
+    final ankle =
+        knee + Offset(math.sin(th) * shankLen, math.cos(th) * shankLen);
     final toe = ankle + Offset(w * 0.06, 0);
     final elbow = shoulder + Offset(w * 0.07, h * 0.13);
     final wrist = elbow + Offset(w * 0.08, h * 0.03);
@@ -126,16 +128,19 @@ class SkeletonPainter extends CustomPainter {
           ..strokeWidth = 3
           ..strokeCap = StrokeCap.round);
     final deg = (sweep * 180 / math.pi).round();
-    final tp = TextPainter(
+    final tp = painting.TextPainter(
       text: TextSpan(
-          text: '$deg°',
-          style: TextStyle(
-              color: dark ? Colors.white : K.navy,
-              fontWeight: FontWeight.w800,
-              fontSize: 14)),
+        text: '$deg°',
+        style: TextStyle(
+          color: dark ? Colors.white : K.navy,
+          fontWeight: FontWeight.w800,
+          fontSize: 14,
+        ),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, knee + Offset(-tp.width / 2 - r * 0.2, -r - tp.height - 4));
+    tp.paint(
+        canvas, knee + Offset(-tp.width / 2 - r * 0.2, -r - tp.height - 4));
   }
 
   @override
@@ -244,7 +249,7 @@ class RealPosePainter extends CustomPainter {
           pose.landmarks[PoseLandmarkType.leftKnee];
       if (knee != null && knee.likelihood >= 0.5 && kneeAngle != null) {
         final kneePt = _translatePoint(knee.x, knee.y, size);
-        final tp = TextPainter(
+        final tp = painting.TextPainter(
           text: TextSpan(
             text: '${kneeAngle!.round()}°',
             style: const TextStyle(
@@ -424,7 +429,7 @@ class _AiSessionScreenState extends State<AiSessionScreen>
       camera,
       ResolutionPreset.medium,
       enableAudio: false,
-      imageFormatGroup: defaultTargetPlatform == TargetPlatform.android
+      imageFormatGroup: Platform.isAndroid
           ? ImageFormatGroup.nv21
           : ImageFormatGroup.bgra8888,
     );
@@ -469,7 +474,6 @@ class _AiSessionScreenState extends State<AiSessionScreen>
 
       _imageSize = Size(image.width.toDouble(), image.height.toDouble());
       _analyzePose(poses);
-      if (!mounted || _finishedSession) return;
 
       setState(() {
         _poses = poses;
@@ -673,9 +677,9 @@ class _AiSessionScreenState extends State<AiSessionScreen>
       CameraImage image, CameraDescription camera) {
     final sensorOrientation = camera.sensorOrientation;
     InputImageRotation? rotation;
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
+    if (Platform.isIOS) {
       rotation = InputImageRotationValue.fromRawValue(sensorOrientation);
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
+    } else if (Platform.isAndroid) {
       const orientations = {
         DeviceOrientation.portraitUp: 0,
         DeviceOrientation.landscapeLeft: 90,
@@ -692,7 +696,7 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     _imageRotation = rotation;
 
     final format = InputImageFormatValue.fromRawValue(image.format.raw);
-    if (format == null || image.planes.isEmpty) return null;
+    if (format == null) return null;
 
     final plane = image.planes.first;
     return InputImage.fromBytes(
@@ -728,7 +732,6 @@ class _AiSessionScreenState extends State<AiSessionScreen>
 
   void _setCoach(Coach c) {
     _timer?.cancel();
-    if (!mounted || _finishedSession) return;
     setState(() => _coach = c);
     if (c != Coach.green && c != Coach.gray) {
       _timer = Timer(const Duration(milliseconds: 3200), () {
@@ -770,14 +773,14 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   }
 
   void _warn() {
-    if (_paused || _finishedSession) return;
+    if (_paused) return;
     _warnCycle++;
     _flagged++;
     _setCoach(_warnCycle.isOdd ? Coach.amber : Coach.red);
   }
 
   void _lowConfidence() {
-    if (_paused || _finishedSession) return;
+    if (_paused) return;
     _setCoach(Coach.gray);
   }
 
@@ -826,11 +829,6 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   Future<void> _pain() async {
     _timer?.cancel();
     setState(() => _paused = true);
-    _demoAnim.stop();
-    await _stopCameraSafely();
-    if (!mounted) return;
-    final store = context.read<KhotwaStore>();
-    final doctor = store.doctor;
     final s = context.read<AppState>();
     s.reportPain(correctReps: _reps, incorrectReps: _flagged);
     await showDialog(
@@ -843,8 +841,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
             style: const TextStyle(color: K.red, fontWeight: FontWeight.w800)),
         content: Text(
           s.tr(
-              'Stop immediately. Do not push through pain. ${doctor.fullNameEn} has been notified.',
-              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ ${doctor.fullNameAr}.'),
+              'Stop immediately. Do not push through pain. Dr. Tarek has been notified.',
+              'توقف فوراً. لا تكمل رغم الألم. تم إبلاغ د. طارق.'),
           textAlign: TextAlign.center,
         ),
         actions: [
@@ -906,8 +904,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
         return s.tr('Slow down — control the lowering phase.',
             'أبطئ — تحكم في مرحلة النزول.');
       case Coach.red:
-        return s.tr('Knee alignment drifting inward.',
-            'محاذاة الركبة بتميل للداخل.');
+        return s.tr(
+            'Knee alignment drifting inward.', 'محاذاة الركبة بتميل للداخل.');
       case Coach.gray:
         return s.tr('Body not fully visible — step slightly back.',
             'الجسم غير واضح بالكامل — ارجع خطوة للخلف.');
@@ -944,15 +942,20 @@ class _AiSessionScreenState extends State<AiSessionScreen>
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             child: Row(children: [
               Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.tr(ex.nameEn, ex.nameAr),
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800)),
-                  Text(s.tr('Set 1 of ${ex.sets}', 'المجموعة 1 من ${ex.sets}'),
-                      style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                ]),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.tr(ex.nameEn, ex.nameAr),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800)),
+                      Text(
+                          s.tr('Set 1 of ${ex.sets}',
+                              'المجموعة 1 من ${ex.sets}'),
+                          style: const TextStyle(
+                              color: Colors.white60, fontSize: 12)),
+                    ]),
               ),
               if (cameras.length > 1) ...[
                 IconButton.filledTonal(
@@ -1031,7 +1034,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
               margin: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: _coachColor.withValues(alpha: 0.6), width: 2),
+                border: Border.all(
+                    color: _coachColor.withValues(alpha: 0.6), width: 2),
                 color: const Color(0xFF0E1628),
               ),
               child: ClipRRect(
@@ -1054,22 +1058,18 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                       )
                     else
                       const Center(child: CircularProgressIndicator()),
-
-                    if (_isCameraInitialized &&
-                        _cameraController != null &&
-                        _imageSize != null)
+                    if (_isCameraInitialized && _imageSize != null)
                       CustomPaint(
                         painter: RealPosePainter(
                           poses: _poses,
                           imageSize: _imageSize!,
                           rotation: _imageRotation,
                           cameraLensDirection:
-                              _cameraController!.description.lensDirection,
+                              cameras[_cameraIndex].lensDirection,
                           color: skelColor,
                           kneeAngle: _currentKneeAngle,
                         ),
                       ),
-
                     Positioned(
                       top: 10,
                       left: 10,
@@ -1105,7 +1105,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                       top: 8,
                       right: 10,
                       child: statusChip(
-                          s.tr('AI confidence $confPct%', 'ثقة الذكاء $confPct%'),
+                          s.tr('AI confidence $confPct%',
+                              'ثقة الذكاء $confPct%'),
                           confPct < 55 ? Colors.grey : K.green,
                           icon: Icons.memory),
                     ),
@@ -1122,12 +1123,10 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                 width: 84,
                 height: 84,
                 child: TweenAnimationBuilder<double>(
-                  tween: Tween(
-                    begin: 0,
-                    end: ex.reps > 0 ? (_reps / ex.reps).clamp(0.0, 1.0) : 0.0,
-                  ),
+                  tween: Tween(begin: 0, end: _reps / ex.reps),
                   duration: const Duration(milliseconds: 400),
-                  builder: (_, v, __) => Stack(alignment: Alignment.center, children: [
+                  builder: (_, v, __) =>
+                      Stack(alignment: Alignment.center, children: [
                     SizedBox.expand(
                       child: CircularProgressIndicator(
                         value: v,
@@ -1138,7 +1137,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                     ),
                     Text('${(v * 100).round()}%',
                         style: const TextStyle(
-                            color: Colors.white70, fontWeight: FontWeight.w700)),
+                            color: Colors.white70,
+                            fontWeight: FontWeight.w700)),
                   ]),
                 ),
               ),
@@ -1166,7 +1166,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
               const SizedBox(width: 12),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Text(s.tr('Flagged', 'ملاحظات'),
-                    style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    style:
+                        const TextStyle(color: Colors.white54, fontSize: 12)),
                 Text('$_flagged',
                     style: const TextStyle(
                         color: K.amber,
@@ -1223,10 +1224,12 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                 width: double.infinity,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                      backgroundColor: K.red, minimumSize: const Size.fromHeight(46)),
+                      backgroundColor: K.red,
+                      minimumSize: const Size.fromHeight(46)),
                   onPressed: _pain,
                   icon: const Icon(Icons.report_problem_rounded),
-                  label: Text(s.tr('Report Pain / Discomfort', 'الإبلاغ عن ألم / انزعاج')),
+                  label: Text(s.tr(
+                      'Report Pain / Discomfort', 'الإبلاغ عن ألم / انزعاج')),
                 ),
               ),
             ]),
@@ -1267,7 +1270,8 @@ class _AiSessionScreenState extends State<AiSessionScreen>
           minimumSize: const Size(0, 44),
           padding: const EdgeInsets.symmetric(horizontal: 4),
           side: BorderSide(color: c),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
         ),
         child: Text(label, textAlign: TextAlign.center),
@@ -1294,7 +1298,6 @@ class ExerciseCompletedScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final plan = context.watch<KhotwaStore>().currentPatientPlan;
     final next = s.nextExercise;
     final levelFinished = completedLevelNumber != null ||
         next == null ||
@@ -1302,7 +1305,6 @@ class ExerciseCompletedScreen extends StatelessWidget {
         plan?.status == PlanStatus.completed;
     final total = correct + incorrect;
     final acc = total == 0 ? 100 : (correct * 100 / total).round();
-    final levelLabel = completedLevelNumber ?? plan?.levelNumber ?? 2;
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1318,8 +1320,10 @@ class ExerciseCompletedScreen extends StatelessWidget {
                 width: 120,
                 height: 120,
                 decoration: BoxDecoration(
-                    color: K.green.withValues(alpha: 0.12), shape: BoxShape.circle),
-                child: const Icon(Icons.check_rounded, color: K.green, size: 72),
+                    color: K.green.withValues(alpha: 0.12),
+                    shape: BoxShape.circle),
+                child:
+                    const Icon(Icons.check_rounded, color: K.green, size: 72),
               ),
             ),
             const SizedBox(height: 20),
@@ -1333,16 +1337,19 @@ class ExerciseCompletedScreen extends StatelessWidget {
             Row(children: [
               _box(s.tr('Correct reps', 'تكرارات صحيحة'), '$correct', K.green),
               const SizedBox(width: 12),
-              _box(s.tr('Incorrect reps', 'تكرارات خاطئة'), '$incorrect', K.red),
+              _box(
+                  s.tr('Incorrect reps', 'تكرارات خاطئة'), '$incorrect', K.red),
             ]),
             const SizedBox(height: 12),
             Text(s.tr('Accuracy $acc%', 'الدقة $acc%'),
-                style: const TextStyle(fontWeight: FontWeight.w700, color: K.navy)),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, color: K.navy)),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
               decoration: BoxDecoration(
-                  color: pointsAwarded ? K.amber.withValues(alpha: 0.12) : K.tint,
+                  color:
+                      pointsAwarded ? K.amber.withValues(alpha: 0.12) : K.tint,
                   borderRadius: BorderRadius.circular(30)),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.stars_rounded,
@@ -1362,21 +1369,16 @@ class ExerciseCompletedScreen extends StatelessWidget {
             const Spacer(),
             FilledButton(
               onPressed: () {
-                if (levelFinished) {
+                if (allDone) {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
-                      builder: (_) => Level2CompletedScreen(
-                            completedLevelNumber: levelLabel,
-                          )));
+                      builder: (_) => const Level2CompletedScreen()));
                 } else {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
                       builder: (_) => AiSessionScreen(exercise: next)));
                 }
               },
-              child: Text(levelFinished
-                  ? (plan?.status == PlanStatus.completed
-                      ? s.tr('Finish Plan', 'إنهاء الخطة')
-                      : s.tr('Finish Level $levelLabel',
-                          'إنهاء المستوى $levelLabel'))
+              child: Text(allDone
+                  ? s.tr('Finish Level 2', 'إنهاء المستوى 2')
                   : s.tr('Next Exercise', 'التمرين التالي')),
             ),
             const SizedBox(height: 8),
@@ -1405,22 +1407,13 @@ class ExerciseCompletedScreen extends StatelessWidget {
       );
 }
 
-// ------------------------------------------------- Level completed page
+// ------------------------------------------------- Level 2 completed page
 class Level2CompletedScreen extends StatelessWidget {
-  final int? completedLevelNumber;
-  const Level2CompletedScreen({super.key, this.completedLevelNumber});
+  const Level2CompletedScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final store = context.watch<KhotwaStore>();
-    final plan = store.currentPatientPlan;
-    final doctor = store.doctor;
-    final isPlanDone = plan?.status == PlanStatus.completed;
-    final awaiting = plan?.awaitingLevelApproval ?? true;
-    final levelNum = completedLevelNumber ?? plan?.levelNumber ?? 2;
-    final nextNum = plan != null && !awaiting ? plan.levelNumber : levelNum + 1;
-
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -1429,45 +1422,19 @@ class Level2CompletedScreen extends StatelessWidget {
             const Spacer(),
             const Icon(Icons.emoji_events_rounded, color: K.amber, size: 110),
             const SizedBox(height: 16),
-            Text(
-                isPlanDone
-                    ? s.tr('Treatment Plan Completed!', 'تم إكمال خطة العلاج!')
-                    : s.tr('Level $levelNum Completed!',
-                        'تم إكمال المستوى $levelNum!'),
-                textAlign: TextAlign.center,
+            Text(s.tr('Level 2 Completed!', 'تم إكمال المستوى 2!'),
                 style: const TextStyle(
                     fontSize: 28, fontWeight: FontWeight.w800, color: K.navy)),
             const SizedBox(height: 14),
-            if (isPlanDone)
-              statusChip(
-                s.tr('All levels completed', 'كل المستويات اكتملت'),
-                K.green,
-                icon: Icons.verified,
-              )
-            else if (awaiting)
-              statusChip(
-                  s.tr('Submitted for ${doctor.fullNameEn}\'s Approval',
-                      'تم الإرسال لموافقة ${doctor.fullNameAr}'),
-                  K.amber,
-                  icon: Icons.schedule)
-            else
-              statusChip(
-                  s.tr('Level $nextNum Unlocked', 'المستوى $nextNum اتفتح'),
-                  K.green,
-                  icon: Icons.lock_open_rounded),
+            statusChip(
+                s.tr('Submitted for Dr. Tarek\'s Approval',
+                    'تم الإرسال لموافقة د. طارق'),
+                K.amber,
+                icon: Icons.schedule),
             const SizedBox(height: 18),
             Text(
-              isPlanDone
-                  ? s.tr(
-                      'Amazing work! You completed your rehabilitation plan with ${doctor.fullNameEn}.',
-                      'مجهود رائع! خلّصت خطة التأهيل بتاعتك مع ${doctor.fullNameAr}.')
-                  : awaiting
-                      ? s.tr(
-                          'Level $nextNum will unlock once your doctor reviews your results.',
-                          'المستوى $nextNum هيتفتح بعد ما دكتورك يراجع نتايجك.')
-                      : s.tr(
-                          'Level $nextNum is ready in My Plan whenever you want to start.',
-                          'المستوى $nextNum جاهز في خطتي في أي وقت تحب تبدأ فيه.'),
+              s.tr('Level 3 will unlock once your doctor reviews your results.',
+                  'المستوى 3 هيتفتح بعد ما دكتورك يراجع نتايجك.'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: K.muted, height: 1.5),
             ),
@@ -1476,7 +1443,9 @@ class Level2CompletedScreen extends StatelessWidget {
               child: Row(children: [
                 const Icon(Icons.stars_rounded, color: K.amber),
                 const SizedBox(width: 10),
-                Text(s.tr('Total points: ${s.points}', 'مجموع النقاط: ${s.points}'),
+                Text(
+                    s.tr('Total points: ${s.points}',
+                        'مجموع النقاط: ${s.points}'),
                     style: const TextStyle(fontWeight: FontWeight.w800)),
               ]),
             ),

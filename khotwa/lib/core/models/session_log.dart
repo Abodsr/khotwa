@@ -1,21 +1,23 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 enum SessionStatus { completed, missed, interrupted }
 
 extension SessionStatusLabel on SessionStatus {
   String get labelEn => switch (this) {
-        SessionStatus.completed => 'Completed',
-        SessionStatus.missed => 'Missed',
-        SessionStatus.interrupted => 'Interrupted',
-      };
+    SessionStatus.completed => 'Completed',
+    SessionStatus.missed => 'Missed',
+    SessionStatus.interrupted => 'Interrupted',
+  };
 
   String get labelAr => switch (this) {
-        SessionStatus.completed => 'مكتملة',
-        SessionStatus.missed => 'فائتة',
-        SessionStatus.interrupted => 'متوقفة',
-      };
+    SessionStatus.completed => 'مكتملة',
+    SessionStatus.missed => 'فائتة',
+    SessionStatus.interrupted => 'متوقفة',
+  };
 }
 
-/// One scheduled session and what happened to it. Feeds the doctor's charts,
-/// adherence numbers and the "needs attention" feed.
+/// One scheduled session and what happened to it.
 class SessionLog {
   const SessionLog({
     required this.id,
@@ -44,7 +46,46 @@ class SessionLog {
 
   int get totalReps => correctReps + incorrectReps;
 
-  /// Form accuracy for this session, 0–1. Zero when no reps were recorded.
+  /// Form accuracy for this session, 0–1.
   double get accuracy =>
       totalReps == 0 ? 0 : correctReps / totalReps;
+
+  /// Convert session to Firestore-compatible data.
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'patientId': patientId,
+      'date': Timestamp.fromDate(date),
+      'status': status.name,
+      'correctReps': correctReps,
+      'incorrectReps': incorrectReps,
+      'levelIndex': levelIndex,
+      'painReported': painReported,
+      'painNote': painNote,
+    };
+  }
+
+  /// Create session from Firestore data.
+  factory SessionLog.fromMap(Map<String, dynamic> map) {
+    final rawDate = map['date'];
+
+    return SessionLog(
+      id: map['id'] as String? ?? '',
+      patientId: map['patientId'] as String? ?? '',
+      date: rawDate is Timestamp
+          ? rawDate.toDate()
+          : rawDate is DateTime
+          ? rawDate
+          : DateTime.now(),
+      status: SessionStatus.values.firstWhere(
+            (value) => value.name == map['status'],
+        orElse: () => SessionStatus.interrupted,
+      ),
+      correctReps: (map['correctReps'] as num?)?.toInt() ?? 0,
+      incorrectReps: (map['incorrectReps'] as num?)?.toInt() ?? 0,
+      levelIndex: (map['levelIndex'] as num?)?.toInt() ?? 0,
+      painReported: map['painReported'] as bool? ?? false,
+      painNote: map['painNote'] as String?,
+    );
+  }
 }
