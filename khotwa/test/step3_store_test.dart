@@ -130,7 +130,7 @@ void main() {
       store.acceptRequest(store.requestFor(store.currentPatientId)!.id);
 
       // Finish the active level of the demo patient.
-      store.completeExercise(libraryId: 'ws', points: 50);
+      store.completeExercise(libraryId: 'squat', points: 50);
       expect(store.levelAwaitingApproval, isTrue);
 
       final plan = store.currentPatientPlan!;

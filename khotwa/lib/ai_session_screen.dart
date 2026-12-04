@@ -9,6 +9,7 @@ import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'ai/squat_analyzer.dart';
 import 'core/khotwa_store.dart';
 import 'core/models/treatment_plan.dart';
 import 'main.dart';
@@ -323,10 +324,16 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   Timer? _timer;
 
   double? _currentKneeAngle;
+  double? _currentTrunkLean;
   double _aiConfidence = 0.0;
   bool _isKneeBent = false;
 
+  final SquatAnalyzer _squatAnalyzer = SquatAnalyzer();
+  String? _liveSuggestionEn;
+  String? _liveSuggestionAr;
+
   Exercise get ex => widget.exercise;
+  bool get _isSquat => ex.id == 'squat';
 
   bool get _supportsLiveCamera =>
       !kIsWeb &&
@@ -357,7 +364,11 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     setState(() {
       _cameraUnavailable = true;
       _isCameraInitialized = false;
-      _coach = Coach.gray;
+      _coach = _isSquat ? Coach.green : Coach.gray;
+      if (_isSquat) {
+        _liveSuggestionEn = 'Ready — squat down slowly.';
+        _liveSuggestionAr = 'جاهز — انزل للسكوات ببطء.';
+      }
     });
     if (!_paused && !_demoAnim.isAnimating) {
       _demoAnim.repeat(reverse: true);
@@ -456,12 +467,12 @@ class _AiSessionScreenState extends State<AiSessionScreen>
       final poses = await _poseDetector!.processImage(inputImage);
       if (!mounted || _finishedSession) return;
 
+      _imageSize = Size(image.width.toDouble(), image.height.toDouble());
       _analyzePose(poses);
       if (!mounted || _finishedSession) return;
 
       setState(() {
         _poses = poses;
-        _imageSize = Size(image.width.toDouble(), image.height.toDouble());
       });
     } catch (e) {
       debugPrint('Pose detection error: $e');
@@ -473,6 +484,12 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   void _analyzePose(List<Pose> poses) {
     if (poses.isEmpty) {
       _aiConfidence = 0.0;
+      if (_isSquat) {
+        final prev = _squatAnalyzer.counter.counter;
+        _squatAnalyzer.onFrame(null);
+        _syncFromSquatAnalyzer(prev);
+        return;
+      }
       if (_coach != Coach.gray) {
         setState(() => _coach = Coach.gray);
       }
@@ -480,10 +497,12 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     }
 
     final pose = poses.first;
+    final rShoulder = pose.landmarks[PoseLandmarkType.rightShoulder];
     final rHip = pose.landmarks[PoseLandmarkType.rightHip];
     final rKnee = pose.landmarks[PoseLandmarkType.rightKnee];
     final rAnkle = pose.landmarks[PoseLandmarkType.rightAnkle];
 
+    final lShoulder = pose.landmarks[PoseLandmarkType.leftShoulder];
     final lHip = pose.landmarks[PoseLandmarkType.leftHip];
     final lKnee = pose.landmarks[PoseLandmarkType.leftKnee];
     final lAnkle = pose.landmarks[PoseLandmarkType.leftAnkle];
@@ -498,10 +517,41 @@ class _AiSessionScreenState extends State<AiSessionScreen>
         3;
 
     final useRight = rConf >= lConf;
+    final shoulder = useRight ? rShoulder : lShoulder;
     final hip = useRight ? rHip : lHip;
     final knee = useRight ? rKnee : lKnee;
     final ankle = useRight ? rAnkle : lAnkle;
     _aiConfidence = useRight ? rConf : lConf;
+
+    if (_isSquat) {
+      final imgSize = _imageSize ?? const Size(480, 640);
+      final rotated = _imageRotation == InputImageRotation.rotation90deg ||
+          _imageRotation == InputImageRotation.rotation270deg;
+      final normW = rotated ? imgSize.height : imgSize.width;
+      final normH = rotated ? imgSize.width : imgSize.height;
+
+      Lm? toLm(PoseLandmark? l) => l == null || normW <= 0 || normH <= 0
+          ? null
+          : Lm(l.x / normW, l.y / normH, l.likelihood);
+
+      final prev = _squatAnalyzer.counter.counter;
+      final sLm = toLm(shoulder);
+      final hLm = toLm(hip);
+      final kLm = toLm(knee);
+      final aLm = toLm(ankle);
+      if (sLm == null || hLm == null || kLm == null || aLm == null) {
+        _squatAnalyzer.onFrame(const {});
+      } else {
+        _squatAnalyzer.onFrame({
+          'shoulder': sLm,
+          'hip': hLm,
+          'knee': kLm,
+          'ankle': aLm,
+        });
+      }
+      _syncFromSquatAnalyzer(prev);
+      return;
+    }
 
     if (_aiConfidence < 0.55 || hip == null || knee == null || ankle == null) {
       if (_coach != Coach.gray) {
@@ -522,6 +572,89 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     } else if (angle > 155 && _isKneeBent) {
       _isKneeBent = false;
       _addRep();
+    }
+  }
+
+  void _syncFromSquatAnalyzer(int prevReps) {
+    if (!mounted || _finishedSession) return;
+    final c = _squatAnalyzer.counter;
+    _currentKneeAngle = _squatAnalyzer.lastAngle;
+    _currentTrunkLean = _squatAnalyzer.lastLean;
+
+    if (_squatAnalyzer.status != 'OK') {
+      setState(() {
+        _coach = Coach.gray;
+        if (_squatAnalyzer.status == 'No person detected') {
+          _liveSuggestionEn = 'No person detected — step into view.';
+          _liveSuggestionAr = 'لم يتم اكتشاف جسم — قف أمام الكاميرا.';
+        } else {
+          _liveSuggestionEn = 'Body not clearly visible — step slightly back.';
+          _liveSuggestionAr = 'الجسم غير واضح بالكامل — ارجع خطوة للخلف.';
+        }
+      });
+      return;
+    }
+
+    if (c.counter > prevReps && c.repLog.isNotEmpty) {
+      final last = c.repLog.last;
+      if (last.fullyGood) {
+        _timer?.cancel();
+        setState(() {
+          _reps++;
+          _coach = Coach.green;
+          _liveSuggestionEn = 'Good rep! Keep going.';
+          _liveSuggestionAr = 'تكرار ممتاز! كمّل.';
+        });
+        if (_reps >= ex.reps) _finish();
+      } else if (!last.depthOk) {
+        setState(() {
+          _flagged++;
+          _liveSuggestionEn = 'Go lower! Reach 90° knee angle.';
+          _liveSuggestionAr = 'انزل أكتر! وصل ركبتك لزاوية 90 درجة.';
+        });
+        _setCoach(Coach.amber);
+      } else {
+        setState(() {
+          _flagged++;
+          _liveSuggestionEn = 'Keep your back straighter!';
+          _liveSuggestionAr = 'خلّي ضهرك مستقيم أكتر!';
+        });
+        _setCoach(Coach.red);
+      }
+      return;
+    }
+
+    if (c.stage == 'DOWN' &&
+        _currentTrunkLean != null &&
+        _currentTrunkLean! > c.maxLean) {
+      setState(() {
+        _coach = Coach.red;
+        _liveSuggestionEn = 'Keep your back straighter!';
+        _liveSuggestionAr = 'خلّي ضهرك مستقيم أكتر!';
+      });
+      return;
+    }
+
+    if (_timer == null || !_timer!.isActive) {
+      setState(() {
+        if (c.stage == null) {
+          _coach = Coach.amber;
+          _liveSuggestionEn = 'Stand straight to start.';
+          _liveSuggestionAr = 'قف مستقيماً للبدء.';
+        } else if (c.stage == 'UP') {
+          _coach = Coach.green;
+          _liveSuggestionEn = c.counter == 0
+              ? 'Ready — squat down slowly.'
+              : 'Good rep! Squat down for the next one.';
+          _liveSuggestionAr = c.counter == 0
+              ? 'جاهز — انزل للسكوات ببطء.'
+              : 'تكرار ممتاز! انزل للتكرار الجاي.';
+        } else {
+          _coach = Coach.green;
+          _liveSuggestionEn = 'Lower down to 90°...';
+          _liveSuggestionAr = 'انزل لحد 90 درجة...';
+        }
+      });
     }
   }
 
@@ -599,9 +732,31 @@ class _AiSessionScreenState extends State<AiSessionScreen>
     setState(() => _coach = c);
     if (c != Coach.green && c != Coach.gray) {
       _timer = Timer(const Duration(milliseconds: 3200), () {
-        if (mounted && !_finishedSession) setState(() => _coach = Coach.green);
+        if (mounted && !_finishedSession) {
+          setState(() {
+            _coach = Coach.green;
+            if (_isSquat) {
+              _liveSuggestionEn = 'Ready — squat down slowly.';
+              _liveSuggestionAr = 'جاهز — انزل للسكوات ببطء.';
+            }
+          });
+        }
       });
     }
+  }
+
+  void _simSquatSequence(List<double> angles, double lean) {
+    if (_paused || _finishedSession) return;
+    final c = _squatAnalyzer.counter;
+    final prev = c.counter;
+    _squatAnalyzer.status = 'OK';
+    for (final a in angles) {
+      c.update(a, lean);
+    }
+    _squatAnalyzer.lastAngle = angles.last;
+    _squatAnalyzer.lastLean = lean;
+    _aiConfidence = 0.94;
+    _syncFromSquatAnalyzer(prev);
   }
 
   void _addRep() {
@@ -740,6 +895,9 @@ class _AiSessionScreenState extends State<AiSessionScreen>
   }
 
   String _coachText(AppState s) {
+    if (_isSquat && _liveSuggestionEn != null && _liveSuggestionAr != null) {
+      return s.tr(_liveSuggestionEn!, _liveSuggestionAr!);
+    }
     switch (_coach) {
       case Coach.green:
         return s.tr('Great form! Keep your back straight.',
@@ -842,6 +1000,31 @@ class _AiSessionScreenState extends State<AiSessionScreen>
               ),
             ]),
           ),
+          if (_isSquat)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Row(children: [
+                _metricPill(
+                    s.tr('Stage', 'المرحلة'),
+                    _squatAnalyzer.counter.stage ?? '--'),
+                const SizedBox(width: 6),
+                _metricPill(
+                    s.tr('Knee', 'الركبة'),
+                    _currentKneeAngle == null
+                        ? '--°'
+                        : '${_currentKneeAngle!.round()}°'),
+                const SizedBox(width: 6),
+                _metricPill(
+                    s.tr('Lean', 'الميل'),
+                    _currentTrunkLean == null
+                        ? '--°'
+                        : '${_currentTrunkLean!.round()}°'),
+                const SizedBox(width: 6),
+                _metricPill(
+                    s.tr('Score', 'النتيجة'),
+                    '${_squatAnalyzer.counter.summary()['score']}%'),
+              ]),
+            ),
           // camera viewport
           Expanded(
             child: Container(
@@ -1006,12 +1189,34 @@ class _AiSessionScreenState extends State<AiSessionScreen>
                       color: Colors.white38, fontSize: 10, letterSpacing: 1.2)),
               const SizedBox(height: 6),
               Row(children: [
-                _demoBtn(s.tr('+1 Correct Rep', '+1 تكرار صحيح'), K.green, _addRep),
-                const SizedBox(width: 6),
-                _demoBtn(s.tr('Trigger Form Warning', 'تحذير الأداء'), K.amber, _warn),
-                const SizedBox(width: 6),
-                _demoBtn(s.tr('Low Confidence State', 'ثقة منخفضة'),
-                    Colors.grey, _lowConfidence),
+                if (_isSquat) ...[
+                  _demoBtn(
+                      s.tr('+1 Good Squat', '+1 سكوات صحيح'),
+                      K.green,
+                      () => _simSquatSequence(
+                          [175, 150, 110, 80, 110, 150, 175], 20)),
+                  const SizedBox(width: 6),
+                  _demoBtn(
+                      s.tr('Go Lower', 'انزل أكتر'),
+                      K.amber,
+                      () => _simSquatSequence(
+                          [175, 150, 120, 130, 150, 175], 20)),
+                  const SizedBox(width: 6),
+                  _demoBtn(
+                      s.tr('Back Lean', 'ميل الظهر'),
+                      K.red,
+                      () => _simSquatSequence(
+                          [175, 150, 100, 80, 100, 150, 175], 75)),
+                ] else ...[
+                  _demoBtn(s.tr('+1 Correct Rep', '+1 تكرار صحيح'), K.green,
+                      _addRep),
+                  const SizedBox(width: 6),
+                  _demoBtn(s.tr('Trigger Form Warning', 'تحذير الأداء'), K.amber,
+                      _warn),
+                  const SizedBox(width: 6),
+                  _demoBtn(s.tr('Low Confidence State', 'ثقة منخفضة'),
+                      Colors.grey, _lowConfidence),
+                ],
               ]),
               const SizedBox(height: 8),
               SizedBox(
@@ -1026,6 +1231,28 @@ class _AiSessionScreenState extends State<AiSessionScreen>
               ),
             ]),
           ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _metricPill(String label, String value) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(label,
+              style: const TextStyle(color: Colors.white54, fontSize: 10)),
+          const SizedBox(height: 2),
+          Text(value,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800)),
         ]),
       ),
     );

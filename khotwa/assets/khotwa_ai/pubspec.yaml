@@ -1,0 +1,6 @@
+name: khotwa_ai
+description: Dart port of the Khotwa squat analysis logic.
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+dev_dependencies:
+  test: ^1.24.0

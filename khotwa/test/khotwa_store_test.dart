@@ -86,7 +86,7 @@ void main() {
       store.acceptRequest(store.requestFor(store.currentPatientId)!.id);
 
       expect(store.levelAwaitingApproval, isFalse);
-      store.completeExercise(libraryId: 'ws', points: 50);
+      store.completeExercise(libraryId: 'squat', points: 50);
 
       expect(store.levelAwaitingApproval, isTrue);
       expect(

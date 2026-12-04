@@ -71,12 +71,23 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AiSessionScreen), findsOneWidget);
+    expect(find.text('Bodyweight Squat'), findsOneWidget);
+    expect(find.text('Ready — squat down slowly.'), findsOneWidget);
     expect(find.text('DEMO'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Complete the 10 reps using the demo control button.
+    // Triggering form suggestions shows feedback directly.
+    await tester.tap(find.text('Go Lower'));
+    await tester.pump();
+    expect(find.text('Go lower! Reach 90° knee angle.'), findsOneWidget);
+
+    await tester.tap(find.text('Back Lean'));
+    await tester.pump();
+    expect(find.text('Keep your back straighter!'), findsOneWidget);
+
+    // Complete the 10 reps using the squat demo control button.
     for (var i = 0; i < 10; i++) {
-      await tester.tap(find.text('+1 Correct Rep'));
+      await tester.tap(find.text('+1 Good Squat'));
       await tester.pump(const Duration(milliseconds: 50));
     }
     await tester.pump();
@@ -114,7 +125,7 @@ void main() {
     expect(find.text('Custom Knee Recovery'), findsOneWidget);
 
     // Complete Level 2 and approve it as doctor -> Level 3 unlocks with exercises.
-    store.completeExercise(libraryId: 'ws', points: 50);
+    store.completeExercise(libraryId: 'squat', points: 50);
     store.approveLevel(store.currentPatientId);
     state.setTab(1);
     await tester.pump();

@@ -257,6 +257,28 @@ class SampleData {
   // -------------------------------------------------------------- library
   static List<LibraryExercise> _library() => const [
         LibraryExercise(
+          id: 'squat',
+          nameEn: 'Bodyweight Squat',
+          nameAr: 'تمرين السكوات',
+          bodyPart: BodyPart.knee,
+          focusEn: 'Quadriceps, glutes & knee stability',
+          focusAr: 'تقوية الفخذ والأرداف وثبات الركبة',
+          defaultSets: 3,
+          defaultReps: 10,
+          stepsEn: [
+            'Stand straight with feet shoulder-width apart and chest up.',
+            'Lower your hips until your knees reach 90 degrees or below.',
+            'Keep your back straight and avoid leaning too far forward.',
+            'Push through your heels to return to standing.',
+          ],
+          stepsAr: [
+            'قف مستقيماً مع فتح القدمين بعرض الكتفين.',
+            'انزل بالحوض لحد ما توصل زاوية الركبة 90 درجة أو أقل.',
+            'حافظ على استقامة ضهرك ومتميلش لقدام زيادة.',
+            'ادفع بكعب رجلك وارجع للوقوف.',
+          ],
+        ),
+        LibraryExercise(
           id: 'ske',
           nameEn: 'Seated Knee Extension',
           nameAr: 'فرد الركبة من الجلوس',
@@ -699,6 +721,7 @@ class SampleData {
             ['ankle-pumps', 3, 15],
           ]),
           level('ahmed', 'l2', 'Strength & Stability', 'القوة والثبات', [
+            ['squat', 3, 10],
             ['ske', 3, 10],
             ['slr', 3, 10],
             ['ws', 3, 10],
@@ -709,7 +732,7 @@ class SampleData {
             ['terminal-knee-extension', 3, 10],
           ]),
         ],
-        completedExerciseIds: {'pe-ahmed-ske', 'pe-ahmed-slr'},
+        completedExerciseIds: {'pe-ahmed-ske', 'pe-ahmed-slr', 'pe-ahmed-ws'},
       ),
       TreatmentPlan(
         id: 'plan-mona',

@@ -49,6 +49,28 @@ class MockData {
   /// library so the shared store can tick the same exercise off for the doctor.
   static const exercises = <Exercise>[
     Exercise(
+      id: 'squat',
+      nameEn: 'Bodyweight Squat',
+      nameAr: 'تمرين السكوات',
+      focusEn: 'Quadriceps, glutes & knee stability',
+      focusAr: 'تقوية الفخذ والأرداف وثبات الركبة',
+      sets: 3,
+      reps: 10,
+      points: 50,
+      stepsEn: [
+        'Stand straight with feet shoulder-width apart and chest up.',
+        'Lower your hips until your knees reach 90 degrees or below.',
+        'Keep your back straight and avoid leaning too far forward.',
+        'Push through your heels to return to standing.',
+      ],
+      stepsAr: [
+        'قف مستقيماً مع فتح القدمين بعرض الكتفين.',
+        'انزل بالحوض لحد ما توصل زاوية الركبة 90 درجة أو أقل.',
+        'حافظ على استقامة ضهرك ومتميلش لقدام زيادة.',
+        'ادفع بكعب رجلك وارجع للوقوف.',
+      ],
+    ),
+    Exercise(
       id: 'ske',
       nameEn: 'Seated Knee Extension',
       nameAr: 'فرد الركبة من الجلوس',
