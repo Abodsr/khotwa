@@ -1,6 +1,7 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
 
 import 'ai_session_screen.dart';
@@ -60,7 +61,7 @@ class _BottomBar extends StatelessWidget {
         child: InkWell(
           onTap: () => onTap(i),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(sel ? activeIcon : icon, color: sel ? K.navy : K.muted),
               const SizedBox(height: 2),
@@ -85,7 +86,7 @@ class _BottomBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          height: 68,
           child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             item(0, Icons.home_outlined, Icons.home_rounded, s.tr('Home', 'الرئيسية')),
             item(1, Icons.route_outlined, Icons.route, s.tr('My Plan', 'خطتي')),
@@ -131,7 +132,14 @@ class HomeDashboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final userName = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+    final firebaseUserName = (!s.store.isDemo && Firebase.apps.isNotEmpty)
+        ? (FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '')
+        : '';
+    final patientName = (s.isAr ? s.patient.nameAr : s.patient.nameEn).trim();
+    final patientFirst =
+        patientName.isEmpty ? '' : patientName.split(RegExp(r'\s+')).first;
+    final userName =
+        firebaseUserName.isNotEmpty ? firebaseUserName : patientFirst;
     final greetingName = userName.isEmpty
         ? (s.isAr ? 'صديقتنا' : 'there')
         : userName;

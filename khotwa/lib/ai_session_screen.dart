@@ -1298,8 +1298,9 @@ class ExerciseCompletedScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
+    final plan = context.watch<KhotwaStore>().currentPatientPlan; // <-- تعريف plan
     final next = s.nextExercise;
-    final levelFinished = completedLevelNumber != null ||
+    final allDone = completedLevelNumber != null ||
         next == null ||
         (plan?.awaitingLevelApproval ?? false) ||
         plan?.status == PlanStatus.completed;
@@ -1369,7 +1370,7 @@ class ExerciseCompletedScreen extends StatelessWidget {
             const Spacer(),
             FilledButton(
               onPressed: () {
-                if (allDone) {
+                if (allDone || next == null) {
                   Navigator.of(context).pushReplacement(MaterialPageRoute(
                       builder: (_) => const Level2CompletedScreen()));
                 } else {
@@ -1394,7 +1395,6 @@ class ExerciseCompletedScreen extends StatelessWidget {
       ),
     );
   }
-
   Widget _box(String label, String v, Color c) => Expanded(
         child: kCard(
           child: Column(children: [

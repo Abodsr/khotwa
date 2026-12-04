@@ -40,8 +40,8 @@ class KhotwaStore extends ChangeNotifier {
     _currentPatientId = SampleData.currentPatientId;
   }
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  FirebaseAuth get _auth => FirebaseAuth.instance;
 
   String _currentPatientId = '';
   String? _doctorId;
@@ -1019,6 +1019,9 @@ class KhotwaStore extends ChangeNotifier {
 
     notifyListeners();
   }
+
+  bool isPlanPaused(String patientId) =>
+      planFor(patientId)?.status == PlanStatus.paused;
 
   void pausePlan(String patientId) {
     final plan = planFor(patientId);

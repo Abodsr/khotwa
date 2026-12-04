@@ -1,6 +1,7 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -36,7 +37,9 @@ class DashboardScreen extends StatelessWidget {
     final width = MediaQuery.sizeOf(context).width;
     final twoColumns = width >= 1000;
 
-    final doctorUid = FirebaseAuth.instance.currentUser?.uid;
+    final doctorUid = (!store.isDemo && Firebase.apps.isNotEmpty)
+        ? FirebaseAuth.instance.currentUser?.uid
+        : null;
 
     final requestsStream = doctorUid == null
         ? null

@@ -1,11 +1,13 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/khotwa_store.dart';
 import '../core/l10n.dart';
+import '../core/models/connection_request.dart';
 import '../shared/widgets/empty_state.dart';
 import '../theme.dart';
 
@@ -31,9 +33,12 @@ class _ConnectionRequestsScreenState
   late final TabController _tabs =
   TabController(length: 3, vsync: this);
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
 
-  String? get _doctorUid => FirebaseAuth.instance.currentUser?.uid;
+  String? get _doctorUid =>
+      (!context.read<KhotwaStore>().isDemo && Firebase.apps.isNotEmpty)
+          ? FirebaseAuth.instance.currentUser?.uid
+          : null;
 
   CollectionReference<Map<String, dynamic>> get _requests {
     return _firestore
@@ -50,6 +55,11 @@ class _ConnectionRequestsScreenState
 
   @override
   Widget build(BuildContext context) {
+    final store = context.watch<KhotwaStore>();
+    if (store.isDemo || Firebase.apps.isEmpty) {
+      return _buildDemoContent(store);
+    }
+
     final doctorUid = _doctorUid;
 
     if (doctorUid == null) {
@@ -109,6 +119,135 @@ class _ConnectionRequestsScreenState
           rejected: rejected,
         );
       },
+    );
+  }
+
+  Widget _buildDemoContent(KhotwaStore store) {
+    final pending = store.pendingRequests;
+    final accepted = store.acceptedRequests;
+    final rejected = store.rejectedRequests;
+    final width = MediaQuery.sizeOf(context).width;
+
+    Widget demoList(List<ConnectionRequest> list, String type) {
+      if (list.isEmpty) {
+        return _emptyForType(type);
+      }
+      return ListView.separated(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        itemCount: list.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final r = list[index];
+          final patient = store.patientById(r.patientId);
+          final name = patient != null
+              ? (context.isArabicNow ? patient.nameAr : patient.nameEn)
+              : 'Patient';
+          return _RequestCard(
+            data: {
+              'patientName': name,
+              'patientEmail': patient?.email ?? '',
+              'rejectionReason': r.rejectionReason ?? '',
+              'requestedAt': Timestamp.fromDate(r.requestedAt),
+              if (r.respondedAt != null)
+                'respondedAt': Timestamp.fromDate(r.respondedAt!),
+            },
+            type: type,
+            onAccept: type == 'pending' ? () => store.acceptRequest(r.id) : null,
+            onReject: type == 'pending'
+                ? () => store.rejectRequest(r.id, reason: 'Declined by doctor')
+                : null,
+            onOpenPatients: widget.onOpenPatients,
+          );
+        },
+      );
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeader(width, pending.length, accepted.length, rejected.length),
+            const SizedBox(height: 8),
+            Expanded(
+              child: TabBarView(
+                controller: _tabs,
+                children: [
+                  demoList(pending, 'pending'),
+                  demoList(accepted, 'accepted'),
+                  demoList(rejected, 'rejected'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(double width, int pendingCount, int acceptedCount, int rejectedCount) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        width >= 900 ? 24 : 16,
+        20,
+        width >= 900 ? 24 : 16,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            context.tr('Connection requests', 'طلبات الاتصال'),
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: K.navy,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            context.tr(
+              'Patients who used your doctor code.',
+              'المرضى اللي استخدموا كود الدكتور الخاص بيك.',
+            ),
+            style: const TextStyle(fontSize: 12.5, color: K.muted, height: 1.4),
+          ),
+          const SizedBox(height: 14),
+          TabBar(
+            controller: _tabs,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            labelColor: K.navy,
+            unselectedLabelColor: K.muted,
+            indicatorColor: K.navy,
+            indicatorWeight: 3,
+            dividerColor: Colors.transparent,
+            labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+            tabs: [
+              Tab(text: context.tr('Pending ($pendingCount)', 'معلّقة ($pendingCount)')),
+              Tab(text: context.tr('Accepted ($acceptedCount)', 'مقبولة ($acceptedCount)')),
+              Tab(text: context.tr('Rejected ($rejectedCount)', 'مرفوضة ($rejectedCount)')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyForType(String type) {
+    final title = type == 'pending'
+        ? context.tr('No pending connection requests', 'مفيش طلبات اتصال معلّقة')
+        : type == 'accepted'
+            ? context.tr('No accepted requests yet', 'مفيش طلبات مقبولة لسه')
+            : context.tr('No rejected requests', 'مفيش طلبات مرفوضة');
+    final message = type == 'pending'
+        ? context.tr('New requests appear when a patient enters your code.', 'الطلبات الجديدة هتظهر لما مريض يدخل الكود بتاعك.')
+        : '';
+    return EmptyState(
+      icon: Icons.person_add_alt_1_rounded,
+      title: title,
+      message: message,
     );
   }
 

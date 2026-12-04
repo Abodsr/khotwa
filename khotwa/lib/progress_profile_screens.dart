@@ -1,8 +1,9 @@
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'mock_data.dart';
 import 'theme.dart';
 
@@ -289,7 +290,9 @@ class ProfileTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     final patient = s.patient;
-    final user = FirebaseAuth.instance.currentUser;
+    final user = (!s.store.isDemo && Firebase.apps.isNotEmpty)
+        ? FirebaseAuth.instance.currentUser
+        : null;
 
     // Patient information from the Store, with Firebase Auth fallback.
     final storedName = s.isAr ? patient.nameAr : patient.nameEn;
@@ -349,8 +352,6 @@ class ProfileTab extends StatelessWidget {
     final doctor = s.store.doctor;
     final doctorName =
     s.isAr ? doctor.fullNameAr : doctor.fullNameEn;
-    final doctorSpecialty =
-    s.isAr ? doctor.specialtyAr : doctor.specialtyEn;
 
     return SafeArea(
       child: ListView(

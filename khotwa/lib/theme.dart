@@ -118,9 +118,12 @@ Widget statusChip(String label, Color color, {IconData? icon}) {
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
       ],
-      Text(label,
-          style: TextStyle(
-              color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+      Flexible(
+        child: Text(label,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+      ),
     ]),
   );
 }
